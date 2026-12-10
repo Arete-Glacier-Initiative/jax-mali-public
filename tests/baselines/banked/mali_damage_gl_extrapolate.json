@@ -1,0 +1,149 @@
+{
+ "because": "MALI's damage step under config_damage_gl_setting = 'extrapolate' at the grounding line, from hist_08's mali_2000 run with the setting at 16 ranks on its partition; replaces test_damage_gl_setting's copy of MALI's grounding-line loop and finalize (core plan 51, entry 8)",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cells": "<i8:(2824,):8adf7ad5c38972b8866752a242da0766",
+   "class.beside_other": "<i8:(12,):1dbf8f8334ead598769b410e0c1b15d2",
+   "class.floating_not_dynamic": "<i8:(12,):a3d38b9346c38f09c2b87f5c3b07b635",
+   "class.one_floating": "<i8:(12,):1a849cc34a8282a0f35ba6a27a2c4c59",
+   "class.several_floating": "<i8:(12,):037b0890b437bbf0949ef43e8d7dae2a",
+   "core": "<i8:(48,):508a4501c0e9a03e9544e1a3fb161faa",
+   "grid.bedTopography": "<f8:(2824,):3a3c5b078d903f79769148fe321f53d1",
+   "grid.damageMax": "<f8:(2824,):b1f03ab9ab74e54869adbe48ee4f745c",
+   "mesh.angleEdge": "<f8:(9676,):8a941129a2191016e012bb99e1ecb3dc",
+   "mesh.areaCell": "<f8:(2824,):beb293feee79e04c72edd214bbf98f58",
+   "mesh.cellsOnCell": "<i4:(2824, 7):c4ab7e08281ac5ea66003632011d461b",
+   "mesh.cellsOnEdge": "<i4:(9676, 2):5830767ad83fb5f4b1cba62579b97dfb",
+   "mesh.cellsOnVertex": "<i4:(6897, 3):9983892bb1959eee98780945b57d7631",
+   "mesh.dcEdge": "<f8:(9676,):4a716d01ee59a7b922fe93f0a32dc5f7",
+   "mesh.dvEdge": "<f8:(9676,):cfc0c274de3f6453f0838485459e3f35",
+   "mesh.edgesOnCell": "<i4:(2824, 7):2f03151459dfcdf22cbe8eb1db3aa728",
+   "mesh.indexToCellID": "<i4:(2824,):3b4c1d2ae5e8a7251981151219a18a6e",
+   "mesh.layerThicknessFractions": "<f8:(5,):8710b29a37b7f7f2bea2fadc19ef17bc",
+   "mesh.nEdgesOnCell": "<i4:(2824,):830bc4ed59ddaa0a6ea5454852f66daa",
+   "mesh.xCell": "<f8:(2824,):3917d62879d75f3542634cf61f3288a5",
+   "mesh.xEdge": "<f8:(9676,):cf87e43696cfcb22d742a384eb2af605",
+   "mesh.yCell": "<f8:(2824,):545de8901c72c701e383e6a68d62276a",
+   "mesh.yEdge": "<f8:(9676,):f53d92ce4aa3842444e6b16cf7ed004b",
+   "mesh.zCell": "<f8:(2824,):c58d430e8ca6032fb46a35447f23ee89",
+   "mesh.zEdge": "<f8:(9676,):66dc4b72010a6caac573b73755c4a703",
+   "partition.cellProcID": "<i8:(2824,):6fd9ec5afb8d36b75e437cccf43f0aa7",
+   "start.cellMask": "<i4:(2824,):43e3d04d798d9cf479f9076a60e820f3",
+   "start.damage": "<f8:(2824,):60231043eb5bb398e5bec98b04a04d39",
+   "start.stiffnessFactor": "<f8:(2824,):0aa02a7f98f1d92133fa96135d6ec4d2",
+   "start.thickness": "<f8:(2824,):7ed76b9c7211d353e53675c5fafe6a7a",
+   "start.uReconstructX": "<f8:(2824, 6):5b19681ccf7cc7bf2bd431ff5bba4fe3",
+   "start.uReconstructY": "<f8:(2824, 6):82e199fa98a06ebc950c02734bacc5b6",
+   "step.basalMassBalApplied": "<f8:(2824,):62138c2f05cd5dfc711ea36d89de47fb",
+   "step.calvingThickness": "<f8:(2824,):dd9c57cd47639a75a46c82c83491fca7",
+   "step.cellMask": "<i4:(2824,):0fd707e4655800c9f9d7219dd5b2b095",
+   "step.damage": "<f8:(2824,):09024ccef3e7b2bb53f4530bf016787d",
+   "step.deltat": "<f8:(1,):8f990558ee8d2a666c85d689ff7b7a41",
+   "step.floatingBasalMassBal": "<f8:(2824,):0c5be7c1ce1430042cea2664d0c03209",
+   "step.layerNormalVelocity": "<f8:(9676, 5):3ab78c580de6fba142a5c7fc756bdf05",
+   "step.restoreThickness": "<f8:(2824,):c58d430e8ca6032fb46a35447f23ee89",
+   "step.sfcMassBalApplied": "<f8:(2824,):502077f1812179f0b1e057637243c896",
+   "step.thickness": "<f8:(2824,):6dc2c7e0a4bfc1f19d6338c9b356c855"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "landice_grid.nc": 154097396,
+    "output/output_fullstep_2000.nc": 214158116,
+    "output/output_fullstep_2001.nc": 214158116
+   },
+   "git_version": {
+    "output/output_fullstep_2000.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output/output_fullstep_2001.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "harness": {
+    "output/output_fullstep_2000.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    },
+    "output/output_fullstep_2001.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    }
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "d310d686dec8bfc3fbf9c5b08a770597f81a74c7282f4e9839698744be8913cb",
+   "options": {
+    "config_calculate_damage": ".true.",
+    "config_damage_gl_setting": "'extrapolate'",
+    "config_damage_preserve_threshold": "0.0",
+    "config_default_flowParamA": "3.1709792e-24",
+    "config_do_restart": ".false.",
+    "config_dynamic_thickness": "10.0",
+    "config_flowLawExponent": "3.0",
+    "config_ice_density": "910.0",
+    "config_ocean_density": "1028.0",
+    "config_preserve_damage": ".false.",
+    "config_sea_level": "0.0"
+   },
+   "partition": {
+    "graph.info.part.16": "2ee72b6ce7a77c97dbfd6d51b2c6779d540ca750672455ac7cdfbf0710db49e9"
+   },
+   "records": {
+    "start": [
+     "output/output_fullstep_2000.nc",
+     0
+    ],
+    "step": [
+     "output/output_fullstep_2001.nc",
+     0
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

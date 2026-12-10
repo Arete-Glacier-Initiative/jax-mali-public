@@ -1,0 +1,514 @@
+import json
+import os
+import time
+from typing import Any
+import numpy as np
+import xarray as xr
+from jaxmali.runtime import NETCDF_LOCK
+
+def open_global_stats(path: str) -> xr.Dataset:
+    return xr.open_dataset(path)
+
+def open_output_state(paths: str | list[str]) -> xr.Dataset:
+    if isinstance(paths, str):
+        return xr.open_dataset(paths)
+    return xr.open_mfdataset(paths, combine='by_coords')
+
+def annual_records(case_dir: str, run_dir: str) -> dict:
+    import glob
+    import re
+    import netCDF4
+    from jaxmali.core.config import output_streams_from_template
+    stream = next((s for s in output_streams_from_template(case_dir) if s.name == 'output'))
+    pattern = re.sub('\\$[YMDhms]', '*', stream.filename_template)
+    files = sorted(glob.glob(os.path.join(run_dir, pattern)))
+    if not files:
+        raise FileNotFoundError(f'{os.path.join(run_dir, pattern)}: no file of the output stream')
+    recs: dict = {}
+    for path in files:
+        with netCDF4.Dataset(path) as d:
+            d.set_auto_mask(False)
+            xt = [s.strip() for s in netCDF4.chartostring(np.asarray(d[_XTIME][:]))]
+            for k, x in enumerate(xt):
+                if x[5:] != '01-01_00:00:00' or x in recs:
+                    continue
+                recs[x] = (np.asarray(d['thickness'][k], np.float64), np.asarray(d['uReconstructX'][k, :, 0], np.float64), np.asarray(d['uReconstructY'][k, :, 0], np.float64), np.asarray(d['bedTopography'][k], np.float64) if 'bedTopography' in d.variables else None)
+    order = sorted(recs)
+    out = {'xtime': order, 'years': np.asarray([int(x[:4]) for x in order]), 'thickness': np.stack([recs[x][0] for x in order]), 'u_surface': np.stack([recs[x][1] for x in order]), 'v_surface': np.stack([recs[x][2] for x in order])}
+    if all((recs[x][3] is not None for x in order)):
+        out['bed_topography'] = np.stack([recs[x][3] for x in order])
+    return out
+_XTIME = 'xtime'
+OUTPUT_FIELDS: dict[str, tuple[str, str]] = {'xtime': ('filled', "the record's year as YYYY-01-01_00:00:00, NUL-padded to StrLen"), 'daysSinceStart': ('filled', 't_years * 365'), 'thickness': ('filled', "the trajectory's H at this instant"), 'bedTopography': ('filled', "the run's bed (static, but MALI writes it every record)"), 'lowerSurface': ('filled', "parameterizations.extent.lower_surface — the model's own law"), 'upperSurface': ('filled', 'lowerSurface + H'), 'cellMask': ('filled', 'parameterizations.extent.mali_masks, cell mask'), 'vertexMask': ('filled', 'parameterizations.extent.mali_masks, VERTEX mask — the second return, which the writer was discarding'), 'deltat': ('filled', "the dt of the step that ended at this record (MALI's convention)"), 'uReconstructX': ('filled', "the solve's reconstructed velocity at this record"), 'uReconstructY': ('filled', "the solve's reconstructed velocity at this record"), 'surfaceSpeed': ('filled', 'hypot(uReconstructX, uReconstructY) at interface 0'), 'xvelmean': ('filled', "the SIGMA-WEIGHTED depth average of uReconstructX (layerThicknessFractions over layer midpoints), which is what MALI's own xvelmean is — not a plain mean over interfaces"), 'yvelmean': ('filled', 'the sigma-weighted depth average of uReconstructY'), 'basalTemperature': ('filled', 'state.basal_T — banked per record since 2026-08-28 and never written to the .nc'), 'surfaceTemperature': ('filled', 'the surface layer of state.T (index 0 is the top interface, the layout _seed_index writes)'), 'damage': ('filled', "the grid file's own damage field (static input; MALI carries it through every record and hist_08's is 27.66 % non-zero)"), 'vonMisesStress': ('zero', "MALI's OWN hist_08 output is EXACTLY zero here (|max| 0.0, 0.00 % non-zero) because config_calving = 'none'. Asserted against MALI's file by test_the_writer_fills_MALIs_OWN_field_set, never assumed"), 'normalVelocity': ('absent', "MALI's is (nEdges, nVertInterfaces) — the LAYERED edge velocity. A run banks only the depth-averaged u_edge at state0 (u_edge_start), so the per-record layered field is not recoverable from the trajectory. It would take banking the solver's layered edge velocity per record — a driver change costing memory, not a writer fix"), 'betaSolve': ('absent', "the basal friction coefficient the SOLVE used. The service backend exports it (service.py's last_heating) and the FO backend can recompute it from parameterizations.friction, but neither is banked per record today, so the writer has nothing to read")}
+
+def sigma_depth_average(u_interfaces: np.ndarray, layer_fractions: np.ndarray) -> np.ndarray:
+    u = np.asarray(u_interfaces, dtype=np.float64)
+    f = np.asarray(layer_fractions, dtype=np.float64).reshape(-1)
+    if u.shape[-1] != f.size + 1:
+        raise ValueError(f'{u.shape[-1]} interfaces against {f.size} layer fractions — the sigma convention is interfaces = layers + 1')
+    midpoints = 0.5 * (u[..., :-1] + u[..., 1:])
+    return np.einsum('...l,l->...', midpoints, f) / f.sum()
+
+def damage_from_grid(grid_path: str) -> 'np.ndarray | None':
+    import netCDF4
+    with netCDF4.Dataset(grid_path) as ds:
+        if 'damage' not in ds.variables:
+            return None
+        return np.asarray(ds['damage'][:]).squeeze().astype(np.float64)
+
+def layer_fractions_from_grid(grid_path: str) -> 'np.ndarray | None':
+    import netCDF4
+    with netCDF4.Dataset(grid_path) as ds:
+        if 'layerThicknessFractions' not in ds.variables:
+            return None
+        return np.asarray(ds['layerThicknessFractions'][:]).squeeze().astype(np.float64)
+
+def output_record(*, year: int, t_years: float, thickness: np.ndarray, bed: np.ndarray, lower_surface: np.ndarray, cell_mask: np.ndarray, vertex_mask: np.ndarray | None=None, damage: np.ndarray | None=None, u_pair: tuple | None=None, layer_fractions: np.ndarray | None=None, surface_temperature: np.ndarray | None=None, basal_temperature: np.ndarray | None=None, deltat: float | None=None) -> dict:
+    rec: dict = {'xtime': f'{year:04d}-01-01_00:00:00', 'daysSinceStart': t_years * 365.0, 'thickness': thickness, 'bedTopography': bed, 'lowerSurface': lower_surface, 'upperSurface': lower_surface + thickness, 'cellMask': cell_mask}
+    if vertex_mask is not None:
+        rec['vertexMask'] = vertex_mask
+    if damage is not None:
+        rec['damage'] = damage
+    if surface_temperature is not None:
+        rec['surfaceTemperature'] = surface_temperature
+    if basal_temperature is not None:
+        rec['basalTemperature'] = basal_temperature
+    if deltat is not None:
+        rec['deltat'] = deltat
+    if u_pair is not None:
+        ux, uy = (np.asarray(a) for a in u_pair)
+        rec['uReconstructX'], rec['uReconstructY'] = (ux, uy)
+        rec['surfaceSpeed'] = np.hypot(ux[:, 0], uy[:, 0])
+        if layer_fractions is not None:
+            rec['xvelmean'] = sigma_depth_average(ux, layer_fractions)
+            rec['yvelmean'] = sigma_depth_average(uy, layer_fractions)
+    return rec
+
+def append_output_state(path: str, records: list[dict], *, schema_from: str, global_attrs: dict | None=None) -> str:
+    import netCDF4
+    exists = os.path.exists(path)
+    with netCDF4.Dataset(schema_from) as src:
+        mode = 'a' if exists else 'w'
+        with netCDF4.Dataset(path, mode, format='NETCDF3_64BIT_OFFSET') as dst:
+            if not exists:
+                for name, dim in src.dimensions.items():
+                    dst.createDimension(name, None if dim.isunlimited() else len(dim))
+                attrs = {k: v for k, v in src.__dict__.items()}
+                attrs.update(global_attrs or {})
+                dst.setncatts(attrs)
+                for name, var in src.variables.items():
+                    out = dst.createVariable(name, var.dtype, var.dimensions)
+                    out.setncatts({k: v for k, v in var.__dict__.items()})
+                    if 'Time' in var.dimensions:
+                        continue
+                    out[:] = var[:]
+            t0 = len(dst.dimensions['Time'])
+            for i, rec in enumerate(records):
+                t = t0 + i
+                for name, var in src.variables.items():
+                    if 'Time' not in var.dimensions:
+                        continue
+                    if name not in rec:
+                        shape = tuple((len(src.dimensions[d]) for d in var.dimensions if d != 'Time'))
+                        dst[name][t] = np.zeros(shape, dtype=var.dtype)
+                        continue
+                    value = rec[name]
+                    if name == _XTIME:
+                        n_str = len(src.dimensions['StrLen'])
+                        buf = np.zeros(n_str, dtype='S1')
+                        raw = str(value).encode('utf-8')[:n_str]
+                        buf[:len(raw)] = np.frombuffer(raw, dtype='S1')
+                        dst[name][t] = buf
+                    else:
+                        dst[name][t] = np.asarray(value)
+    return path
+
+def write_output_state(path: str, records: list[dict], *, schema_from: str, global_attrs: dict | None=None) -> str:
+    if os.path.exists(path):
+        os.remove(path)
+    return append_output_state(path, records, schema_from=schema_from, global_attrs=global_attrs)
+
+def read_xtime(ds: xr.Dataset) -> list[str]:
+    out = []
+    for row in np.asarray(ds[_XTIME].values):
+        if isinstance(row, (bytes, np.bytes_)):
+            blob = bytes(row)
+        elif isinstance(row, str):
+            blob = row.encode('utf-8')
+        else:
+            arr = np.asarray(row)
+            if arr.ndim == 0:
+                item = arr.item()
+                blob = bytes(item) if isinstance(item, bytes) else str(item).encode('utf-8')
+            elif arr.dtype.kind == 'S':
+                blob = b''.join(arr.tolist())
+            elif arr.dtype.kind in 'iu':
+                blob = bytes((int(c) & 255 for c in arr.tolist()))
+            else:
+                blob = b''.join((c if isinstance(c, bytes) else str(c).encode('utf-8') for c in arr.tolist()))
+        out.append(blob.decode('utf-8', 'replace').replace('\x00', '').strip())
+    return out
+_DAYS_IN_MONTH = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+def _parse_interval(text: str) -> tuple:
+    import re
+    m = re.fullmatch('(?:(\\d+)-)?(\\d+)-(\\d+)_(\\d+):(\\d+):(\\d+)', text.strip())
+    if m is None:
+        m2 = re.fullmatch('(\\d+)_(\\d+):(\\d+):(\\d+)', text.strip())
+        if m2 is None:
+            raise ValueError(f'not an MPAS interval: {text!r}')
+        d, h, mi, s = (int(x) for x in m2.groups())
+        return (0, 0, ((d * 24 + h) * 60 + mi) * 60 + s)
+    y, mo, d, h, mi, s = (int(x or 0) for x in m.groups())
+    return (y, mo, ((d * 24 + h) * 60 + mi) * 60 + s)
+
+def xtime_to_seconds(xtime: str) -> int:
+    date, clock = xtime.strip().split('_')
+    y, mo, d = (int(x) for x in date.split('-'))
+    h, mi, s = (int(x) for x in clock.split(':'))
+    days = 365 * y + sum(_DAYS_IN_MONTH[:mo - 1]) + d - 1
+    return ((days * 24 + h) * 60 + mi) * 60 + s
+
+def seconds_to_xtime(sec: int) -> str:
+    days, rem = divmod(int(sec), 86400)
+    y, doy = divmod(days, 365)
+    mo = 0
+    while doy >= _DAYS_IN_MONTH[mo]:
+        doy -= _DAYS_IN_MONTH[mo]
+        mo += 1
+    h, rem = divmod(rem, 3600)
+    mi, s = divmod(rem, 60)
+    return f'{y:04d}-{mo + 1:02d}-{doy + 1:02d}_{h:02d}:{mi:02d}:{s:02d}'
+
+def _add_interval(sec: int, interval: tuple, k: int=1) -> int:
+    y, mo, s = interval
+    x = seconds_to_xtime(sec)
+    months = int(x[5:7]) - 1 + k * (12 * y + mo)
+    yy, mm = (int(x[:4]) + months // 12, months % 12)
+    return xtime_to_seconds(f'{yy:04d}-{mm + 1:02d}{x[7:]}') + k * s
+
+def ring_index(ref: int, interval: tuple, t: int) -> int:
+    y, mo, s = interval
+    if (y, mo, s) == (0, 0, 0):
+        raise ValueError('a zero interval rings nowhere')
+    if y == 0 and mo == 0:
+        return (t - ref) // s
+    xr, xt = (seconds_to_xtime(ref), seconds_to_xtime(t))
+    k = ((int(xt[:4]) - int(xr[:4])) * 12 + int(xt[5:7]) - int(xr[5:7])) // (12 * y + mo)
+    while _add_interval(ref, interval, k) > t:
+        k -= 1
+    while _add_interval(ref, interval, k + 1) <= t:
+        k += 1
+    return k
+
+def file_name(template: str, sec: int) -> str:
+    x = seconds_to_xtime(sec)
+    out = template
+    for tok, val in (('$Y', x[0:4]), ('$M', x[5:7]), ('$D', x[8:10]), ('$h', x[11:13]), ('$m', x[14:16]), ('$s', x[17:19])):
+        out = out.replace(tok, val)
+    return out
+
+def _flag(options: dict, name: str, default: bool) -> bool:
+    v = options.get(name, default)
+    return v if isinstance(v, bool) else str(v).strip('.\'" ').lower() in ('true', 't', 'yes')
+
+class StreamManager:
+
+    def __init__(self, streams: tuple, active: frozenset, options: dict, statics: Any, out_dir: str, start_xtime: str) -> None:
+        from jaxmali.solver.mali import fields, registry
+        self.statics, self.out_dir, self.options = (statics, out_dir, options)
+        self.start_s = xtime_to_seconds(start_xtime)
+        fields.mesh_providers(registry.stream_members('basicmesh', active))
+        am = {str(options.get(f'config_AM_{m}_stream_name', '')).strip('\'" '): m for m in ('globalStats', 'regionalStats') if _flag(options, f'config_AM_{m}_enable', False)}
+        self.streams: list = []
+        for s in streams:
+            if 'output' not in s.type or s.output_interval in ('', 'none'):
+                continue
+            names = registry.resolve_members(s, active, streams, newer=fields.newer_budget(statics), closure=fields.closure_budget(statics))
+            if not names:
+                continue
+            members = tuple((n for n in names if registry.variable(n)['struct'] in ('globalStatsAM', 'regionalStatsAM')))
+            fields.check_providers([n for n in names if n not in members], analysis=members)
+            if s.name == 'output':
+                startup = _flag(options, 'config_write_output_on_startup', True)
+            else:
+                startup = s.name in am and _flag(options, f'config_AM_{am[s.name]}_write_on_startup', False)
+            ref = xtime_to_seconds(s.reference_time) if s.reference_time else self.start_s
+            self.streams.append(dict(s=s, names=names, analysis=members, startup=startup, ref=ref, every=_parse_interval(s.output_interval), next_k=ring_index(ref, _parse_interval(s.output_interval), self.start_s) + 1, files={}, first_s=None))
+        self.records_written: dict = {}
+        self.timing: dict = {}
+
+    def needs(self) -> set:
+        from jaxmali.solver.mali import fields
+        out: set = set()
+        for st in self.streams:
+            out |= fields.needs(list(st['names']))
+            if st['analysis']:
+                out |= set(fields.AM_NEEDS)
+        return out
+
+    def _due(self, st: dict, rec: Any) -> bool:
+        if rec.startup:
+            return st['startup']
+        t = self.start_s + int(round(rec.t_s))
+        if t >= _add_interval(st['ref'], st['every'], st['next_k']):
+            st['next_k'] = ring_index(st['ref'], st['every'], t) + 1
+            return True
+        return False
+
+    def _path(self, st: dict, t: int) -> str:
+        s = st['s']
+        fi = s.filename_interval or 'none'
+        if fi == 'none':
+            if st['first_s'] is None:
+                st['first_s'] = t
+            when = st['first_s']
+        elif fi == 'output_interval':
+            when = t
+        else:
+            iv = _parse_interval(fi)
+            when = _add_interval(st['ref'], iv, ring_index(st['ref'], iv, t))
+        return os.path.join(self.out_dir, file_name(s.filename_template, when))
+
+    def write(self, rec: Any) -> None:
+        from jaxmali.solver.mali import fields
+        t = self.start_s + int(round(rec.t_s))
+        am_values = None
+        for st in self.streams:
+            if not self._due(st, rec):
+                continue
+            tm = self.timing.setdefault(st['s'].name, dict(records=0, provide_s=0.0, analysis_s=0.0, append_s=0.0))
+            values = {}
+            for n in st['names']:
+                t0 = time.perf_counter()
+                if n in st['analysis']:
+                    if am_values is None:
+                        am_values = self._analysis(rec)
+                    values[n] = am_values[n]
+                    tm['analysis_s'] += time.perf_counter() - t0
+                else:
+                    values[n] = fields.provide(n, self.statics, rec)
+                    tm['provide_s'] += time.perf_counter() - t0
+            t0 = time.perf_counter()
+            self._append(st, self._path(st, t), values)
+            tm['append_s'] += time.perf_counter() - t0
+            tm['records'] += 1
+
+    def _analysis(self, rec: Any) -> dict:
+        from jaxmali.solver.mali import analysis, fields
+        c = self.statics.config
+        f = fields.analysis_fields(self.statics, rec)
+        kw = dict(deltat=rec.deltat_s, config_ice_density=c.rho_ice, config_ocean_density=c.rho_ocean, config_sea_level=c.sea_level, config_SGH=False)
+        out = dict(analysis.global_stats(f, **kw))
+        if self.statics.region_cell_masks is not None:
+            f['regionCellMasks'] = self.statics.region_cell_masks
+            out.update(analysis.regional_stats(f, **kw))
+        return out
+
+    def _append(self, st: dict, path: str, values: dict) -> None:
+        import netCDF4
+        from jaxmali.solver.mali import registry
+        s = st['s']
+        new = path not in st['files']
+        os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+        with netCDF4.Dataset(path, 'w' if new else 'a', format='NETCDF3_64BIT_OFFSET') as ds:
+            if new:
+                st['files'][path] = 0
+                ds.setncatts(self._global_attrs())
+                ds.createDimension('Time', None)
+            k = st['files'][path]
+            for n in st['names']:
+                v = registry.variable(n)
+                dims = v['dimensions']
+                timed = 'Time' in dims
+                if not new and (not timed):
+                    continue
+                arr = values[n]
+                if v['type'] == 'text':
+                    raw = np.zeros(64, 'S1')
+                    b = str(arr).encode()[:64]
+                    raw[:len(b)] = np.frombuffer(b, 'S1')
+                    arr = raw
+                else:
+                    arr = np.asarray(arr, dtype=registry.file_dtype(n, s.precision))
+                for d, size in zip([d for d in dims if d != 'Time'], arr.shape):
+                    if d not in ds.dimensions:
+                        ds.createDimension(d, size)
+                    elif len(ds.dimensions[d]) != size:
+                        raise ValueError(f"{path}: {n}'s {d} is {size}, the file's {len(ds.dimensions[d])}")
+                if n not in ds.variables:
+                    out = ds.createVariable(n, arr.dtype, dims)
+                    out.setncatts({a: v[a] for a in ('units', 'long_name') if v.get(a) is not None})
+                if timed:
+                    ds[n][k] = arr
+                else:
+                    ds[n][:] = arr
+            st['files'][path] = k + 1
+        self.records_written[s.name] = self.records_written.get(s.name, 0) + 1
+
+    def _global_attrs(self) -> dict:
+        return _global_attrs(self.options)
+
+def _global_attrs(options: dict) -> dict:
+    out: dict = {'model_name': 'mpas', 'core_name': 'landice', 'source': 'jax-mali'}
+    for k, v in options.items():
+        if isinstance(v, bool):
+            out[k] = 'YES' if v else 'NO'
+        elif isinstance(v, (int, float, str)):
+            out[k] = v
+        elif v is not None:
+            out[k] = str(v)
+    return out
+MEM_CENSUS_ENV = 'JAXMALI_MEM_CENSUS'
+
+class RunWriter:
+    _STATE = ('H', 'T', 'basal_T', 'basal_water', 'damage', 'damage_max')
+    _SOLVE = ('heat_dissipation', 'basal_friction_flux')
+
+    def __init__(self, case_dir: str, model: Any, out_dir: str, *, backend: Any=None, n_ranks: int=1, writes: bool=True) -> None:
+        from jaxmali.core.config import namelist_options, output_streams_from_template
+        from jaxmali.core.state import DIAGNOSTIC_FIELDS
+        from jaxmali.solver.mali import fields, registry
+        self.model, self.writes = (model, writes)
+        opts_raw = namelist_options(open(os.path.join(case_dir, 'namelist.landice')).read())
+        self.statics = fields.statics_from_case(case_dir, model.config, initial_thickness=np.asarray(model.state0.H), n_ranks=n_ranks)
+        self.manager = StreamManager(output_streams_from_template(case_dir), registry.active_packages(opts_raw), self.statics.options, self.statics, out_dir, self.statics.start_time or '0000-01-01_00:00:00')
+        need = self.manager.needs()
+        self.books = sorted((n for n in need if n in DIAGNOSTIC_FIELDS))
+        self.beta = writes and any(('betaSolve' in s['names'] for s in self.manager.streams))
+        if self.beta:
+            if backend is None:
+                raise NotImplementedError("betaSolve: the run's solver exports no nodal traction")
+            backend.beta_exports = {}
+        self._backend = backend
+        self._pending = None
+        self._prev_H = None
+        self._started = False
+        self.timing = dict(steps=0, host_step_s=0.0, to_host_s=0.0, write_s=0.0, startup_s=0.0)
+        self._census_year = None
+        self._census_prev = None
+        if writes and os.environ.get(MEM_CENSUS_ENV, '') not in ('', '0'):
+            import tracemalloc
+            if not tracemalloc.is_tracing():
+                tracemalloc.start(1)
+            self._census_year = ''
+
+    def open(self, state: Any) -> Any:
+        import jax.numpy as jnp
+        from jaxmali.core.state import open_diagnostics
+        reads = {n for s in self.manager.streams for n in s['names']}
+        if self.statics.options.get('config_calculate_damage', False) and reads & {'damage', 'damageMax'} and (state.damage is None):
+            d0 = np.asarray(self.statics.input_field('damage'), np.float64)
+            m0 = np.asarray(self.statics.input_field('damageMax'), np.float64)
+            state = state.with_(damage=jnp.asarray(d0), damage_max=jnp.asarray(m0), damage_nye=jnp.zeros_like(d0))
+        if self.books:
+            n_c, n_e = (int(np.asarray(state.H).size), int(np.asarray(state.u_edge).size))
+            state = state.with_(diagnostics=open_diagnostics(self.books, n_c, n_e))
+        self._state0 = state
+        return state
+
+    @property
+    def observe_step(self) -> Any:
+        if not self.writes:
+            return None
+        import jax
+
+        def hook(mesh: Any, s: Any, t_end_s: Any, dt_s: Any, cfl_s: Any) -> None:
+            at = {k: getattr(s, k) for k in self._STATE + self._SOLVE if getattr(s, k) is not None}
+            if s.solver_seed is not None:
+                at['seed'] = s.solver_seed[0]
+            at['u_edge'] = s.u_edge
+            if s.diagnostics is not None:
+                at['books'] = s.diagnostics
+            jax.debug.callback(self._host_step, t_end_s, dt_s, cfl_s, at, ordered=True)
+        return hook
+
+    def _host_step(self, t_end_s: Any, dt_s: Any, cfl_s: Any, at: dict) -> None:
+        from jaxmali.solver.mali import fields
+        t_in = time.perf_counter()
+        at = {k: dict(v) if k == 'books' else np.asarray(v) for k, v in at.items()}
+        t_host = time.perf_counter()
+        self.timing['to_host_s'] += t_host - t_in
+        with NETCDF_LOCK:
+            if not self._started:
+                self._write_startup(at)
+                self._started = True
+                self.timing['startup_s'] += time.perf_counter() - t_host
+            elif self._pending is not None:
+                self._complete(self._pending, at.get('seed'), self._solve_side(at), self._prev_H)
+                self.timing['write_s'] += time.perf_counter() - t_host
+        books = at.get('books')
+        self._pending = fields.Record(t_s=float(t_end_s), xtime=seconds_to_xtime(self.manager.start_s + int(round(float(t_end_s)))), deltat_s=float(dt_s), state={k: at[k] for k in self._STATE if k in at}, u_cells=None, books=None if books is None else {k: np.asarray(v) for k, v in books.items()}, prev_H=self._prev_H, cfl_s=float(cfl_s))
+        self._prev_H = at['H']
+        if self._census_year is not None and self._pending.xtime[:4] != self._census_year:
+            self._census_year = self._pending.xtime[:4]
+            self._census(self._pending.t_s, self._pending.xtime)
+        self.timing['steps'] += 1
+        self.timing['host_step_s'] += time.perf_counter() - t_in
+
+    def _census(self, t_s: float, xtime: str) -> None:
+        import tracemalloc
+        import jax
+        status = dict((ln.split(':', 1) for ln in open('/proc/self/status').read().splitlines() if ln.startswith(('VmRSS', 'VmHWM'))))
+        live = [(tuple(a.shape), str(a.dtype), int(a.nbytes)) for a in jax.live_arrays()]
+        snap = tracemalloc.take_snapshot()
+        grew = [] if self._census_prev is None else [[str(d.traceback[0]), round(d.size_diff / 1024.0, 1), d.count_diff] for d in snap.compare_to(self._census_prev, 'lineno')[:20]]
+        self._census_prev = snap
+        row = dict(t_s=t_s, xtime=xtime, vmrss_kb=int(status['VmRSS'].split()[0]), vmhwm_kb=int(status['VmHWM'].split()[0]), jax_live=dict(count=len(live), bytes=sum((b for _, _, b in live)), largest=sorted(live, key=lambda x: -x[2])[:10]), traced_kb=round(tracemalloc.get_traced_memory()[0] / 1024.0, 1), grew_since_last_kb=grew)
+        os.makedirs(self.manager.out_dir, exist_ok=True)
+        with open(os.path.join(self.manager.out_dir, 'mem_census.jsonl'), 'a') as f:
+            f.write(json.dumps(row) + '\n')
+
+    def _write_timing(self) -> None:
+        os.makedirs(self.manager.out_dir, exist_ok=True)
+        with open(os.path.join(self.manager.out_dir, 'writer_timing.json'), 'w') as f:
+            json.dump(dict(host=self.timing, streams=self.manager.timing), f, indent=1)
+
+    def _solve_side(self, at: dict) -> dict:
+        return {k: at[k] for k in self._SOLVE if k in at}
+
+    def _complete(self, rec: Any, seed: Any, solve_side: dict, solved_at: Any) -> None:
+        rec.u_cells = None if seed is None else np.asarray(seed)
+        rec.state = {**rec.state, **solve_side}
+        if self.beta:
+            from jaxmali.solver.fo.head import thickness_key
+            exports = self._backend.beta_exports
+            beta = exports.pop(thickness_key(solved_at), None)
+            exports.clear()
+            if beta is not None:
+                rec.state['betaSolve'] = beta
+        self.manager.write(rec)
+
+    def _write_startup(self, first: dict) -> None:
+        import jax
+        import jax.numpy as jnp
+        from jaxmali.solver.mali import fields
+        s0 = self._state0
+        head = s0.with_(u_edge=jnp.asarray(first['u_edge']), solver_seed=None if s0.solver_seed is None else (jnp.asarray(first['seed']),) + tuple(s0.solver_seed[1:]), **{k: jnp.asarray(first[k]) for k in self._SOLVE if k in first})
+        st = jax.jit(self.model.startup_state)(s0, head)
+        st = jax.block_until_ready(st)
+        books = st.diagnostics
+        rec = fields.Record(t_s=0.0, xtime=seconds_to_xtime(self.manager.start_s), deltat_s=_config_dt_s(self.statics.options), state={k: np.asarray(getattr(st, k)) for k in self._STATE if getattr(st, k) is not None}, u_cells=None, books=None if books is None else {k: np.asarray(v) for k, v in books.items()}, startup=True, solved_H=np.asarray(s0.H))
+        self._complete(rec, first.get('seed'), self._solve_side(first), np.asarray(s0.H))
+        self._prev_H = rec.state['H']
+
+    def close(self, final_state: Any, controls: Any=None, t: float=0.0) -> dict:
+        if self._pending is None and self.writes:
+            self._write_timing()
+            return dict(self.manager.records_written)
+        import jax
+        final_state, controls = jax.block_until_ready((final_state, controls))
+        s = self.model.closing_solve(final_state, controls, t)
+        if not self.writes:
+            return {}
+        side = {k: np.asarray(getattr(s, k)) for k in self._SOLVE if getattr(s, k) is not None}
+        seed = None if s.solver_seed is None else np.asarray(s.solver_seed[0])
+        with NETCDF_LOCK:
+            self._complete(self._pending, seed, side, np.asarray(final_state.H))
+        self._pending = None
+        self._write_timing()
+        return dict(self.manager.records_written)
+
+def _config_dt_s(options: dict) -> float:
+    y, mo, s = _parse_interval(str(options.get('config_dt', '0000-00-01_00:00:00')))
+    return float(y * 365 * 86400 + mo * 31 * 86400 + s)

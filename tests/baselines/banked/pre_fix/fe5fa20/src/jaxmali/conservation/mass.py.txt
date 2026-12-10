@@ -1,0 +1,127 @@
+from typing import TYPE_CHECKING, Any, Callable
+import jax
+import jax.numpy as jnp
+from jaxmali.conservation.transport import advect_layers
+from jaxmali.mesh.mesh import Mesh
+from jaxmali.mesh.operators import divergence, upwind_to_edge
+if TYPE_CHECKING:
+    from jaxmali.model import Process
+
+def continuity_step(mesh: Mesh, thickness: jax.Array, u_edge: jax.Array, smb: jax.Array, dt: float) -> jax.Array:
+    h_up = upwind_to_edge(mesh, thickness, u_edge)
+    edge_flux = u_edge * h_up * mesh.dv_edge
+    return thickness + dt * (smb - divergence(mesh, edge_flux))
+
+def masked_surface_source(source, thickness, bed, config):
+    bare = thickness <= 0.0
+    ocean = bed < config.sea_level
+    zero_here = bare & (ocean | bool(config.zero_smb_over_bare_land))
+    return jnp.where(zero_here & (source > 0.0), 0.0, source)
+
+def apply_mass_balance_layers(layer_thickness: jax.Array, tracers: jax.Array | None, sfc_mass_balance: jax.Array, basal_mass_balance: jax.Array, surface_tracers: jax.Array | None, basal_tracers: jax.Array | None, dt: float):
+    h = layer_thickness
+    sfc_acc = jnp.maximum(sfc_mass_balance, 0.0) * dt
+    sfc_abl = jnp.maximum(-sfc_mass_balance, 0.0) * dt
+    bas_acc = jnp.maximum(basal_mass_balance, 0.0) * dt
+    bas_abl = jnp.maximum(-basal_mass_balance, 0.0) * dt
+
+    def eat(h_l, ablat, from_top):
+        col = h_l if from_top else h_l[::-1]
+        c = jnp.cumsum(col, axis=0)
+        new = jnp.clip(c - ablat[None, :], 0.0, col)
+        return new if from_top else new[::-1]
+
+    def accrete(h_l, tr, k, acc, tracer_in):
+        new = h_l[k] + acc
+        if tr is not None and tracer_in is not None:
+            prod = h_l[k][None, :] * tr[:, k, :] + acc[None, :] * tracer_in
+            fresh = acc[None, :] > 0.0
+            denom = jnp.where(fresh, jnp.maximum(new[None, :], 1e-300), 1.0)
+            t_k = jnp.where(fresh, prod / denom, tr[:, k, :])
+            tr = tr.at[:, k, :].set(t_k)
+        return (h_l.at[k].set(new), tr)
+    bot_idx = h.shape[0] - 1
+    h_s, tracers = accrete(h, tracers, 0, sfc_acc, surface_tracers)
+    h1 = eat(h_s, sfc_abl, from_top=True)
+    h_b, tracers = accrete(h1, tracers, bot_idx, bas_acc, basal_tracers)
+    h2 = eat(h_b, bas_abl, from_top=False)
+    if tracers is not None:
+        emptied = (h2 == 0.0) & (h > 0.0)
+        tracers = jnp.where(emptied[None, :, :], 0.0, tracers)
+    return (h2, tracers)
+
+def continuity_process(smb_fn: Callable[[jax.Array], jax.Array] | None=None, bed_topography=None, bmb_fn=None, layer_fractions=None, layer_velocity_fn: Callable[[Mesh, Any, Any, Any], jax.Array] | None=None) -> 'Process':
+    if (layer_fractions is None) != (layer_velocity_fn is None):
+        raise ValueError("layer_fractions and layer_velocity_fn arm MALI's per-layer thickness transport together: layer_fractions sets the sigma column and layer_velocity_fn supplies the layer-midpoint velocities. One without the other cannot advect anything")
+    bed = None if bed_topography is None else jnp.asarray(bed_topography)
+    frac = None if layer_fractions is None else jnp.asarray(layer_fractions)
+
+    def process(mesh, config, state, controls, dt, t):
+        if smb_fn is not None:
+            source = smb_fn(t)
+        else:
+            smb = getattr(controls, 'smb', None)
+            source = jnp.zeros(mesh.n_cells) if smb is None else smb
+        if bmb_fn is not None:
+            bmb = bmb_fn(t, state)
+        else:
+            bmb = getattr(controls, 'bmb', None)
+        if bed is None:
+            if bmb is not None:
+                source = source + bmb
+            return state.with_(H=continuity_step(mesh, state.H, state.u_edge, source, dt))
+        source = masked_surface_source(source, state.H, bed, config)
+        if frac is None:
+            h_t = continuity_step(mesh, state.H, state.u_edge, jnp.zeros(mesh.n_cells), dt)
+        else:
+            u_lay = layer_velocity_fn(mesh, state, controls, t)
+            if u_lay is None:
+                raise ValueError("continuity_process was armed for MALI's per-layer thickness transport (mpas_li_advection.F) but layer_velocity_fn returned None. In production that hook reads state.u_layer, which only the COUPLED thermal solver factories fill (solver/base.velocity_process fills u_edge alone) — compose without layer_fractions to run the depth-averaged form, whose difference from MALI's is bounded and gated at 0.154 m/step, rather than falling back silently")
+            h_lay, _ = advect_layers(mesh, frac[:, None] * state.H[None, :], u_lay, None, dt)
+            h_t = jnp.sum(h_lay, axis=0)
+        smb_applied = jnp.maximum(source, -h_t / dt)
+        h1 = jnp.where(source <= -h_t / dt, 0.0, h_t + dt * smb_applied)
+        if bmb is not None:
+            bmb_applied = jnp.maximum(bmb, -h1 / dt)
+            h1 = jnp.where(bmb <= -h1 / dt, 0.0, h1 + dt * bmb_applied)
+        return state.with_(H=h1)
+
+    def step_limit_s(mesh, config, state, controls, t, kind):
+        if kind != 'flotation_crossing':
+            raise ValueError(f"continuity_process knows the step limit 'flotation_crossing', not {kind!r}")
+        if bed is None:
+            return jnp.inf
+        from jaxmali.core.constants import SECONDS_PER_YEAR
+        if smb_fn is not None:
+            source = smb_fn(t)
+        else:
+            smb = getattr(controls, 'smb', None)
+            source = jnp.zeros(mesh.n_cells) if smb is None else smb
+        source = masked_surface_source(source, state.H, bed, config)
+        if bmb_fn is not None:
+            bmb = bmb_fn(t, state)
+        else:
+            bmb = getattr(controls, 'bmb', None)
+        if bmb is not None:
+            source = source + bmb
+        h = state.H
+        rate = continuity_step(mesh, h, state.u_edge, source, 1.0) - h
+        h_f = config.rho_ocean / config.rho_ice * (config.sea_level - bed)
+        grounded = config.rho_ice / config.rho_ocean * h > config.sea_level - bed
+        gap = jnp.where(grounded, h - h_f, h_f - h)
+        toward = jnp.where(grounded, rate < 0.0, rate > 0.0)
+        t_cross_s = gap / jnp.where(toward, jnp.abs(rate), 1.0) * SECONDS_PER_YEAR
+        floor_s = max(1.0, float(getattr(config, 'adaptive_min_dt', 0.0) or 0.0))
+        binding = (h > config.dynamic_thickness) & (h_f > 0.0) & toward & (t_cross_s >= floor_s)
+        return jnp.min(jnp.where(binding, t_cross_s, jnp.inf))
+    process.step_limit_s = step_limit_s
+    process.conservation_position = 1
+    return process
+
+def continuity_process_from_config(config: Any, *, bed_topography: Any, smb_fn: Any, bmb_fn: Any, layer_fractions: Any=None, layer_velocity_fn: Any=None) -> 'Process':
+    if config.smb_source == 'file':
+        if smb_fn is None:
+            raise NotImplementedError("config_smb_source = 'file': supply smb_fn (forcing/smb.py's provider) — composing without it would silently run zero SMB")
+    else:
+        raise NotImplementedError(f'config_smb_source = {config.smb_source!r} is not served')
+    return continuity_process(smb_fn=smb_fn, bed_topography=bed_topography, bmb_fn=bmb_fn, layer_fractions=layer_fractions, layer_velocity_fn=layer_velocity_fn)

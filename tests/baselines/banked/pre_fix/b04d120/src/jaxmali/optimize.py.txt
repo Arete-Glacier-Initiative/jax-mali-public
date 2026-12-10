@@ -1,0 +1,874 @@
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, NamedTuple
+import jax
+import jax.numpy as jnp
+import numpy as np
+import optax
+
+@dataclass(frozen=True)
+class FitResult:
+    controls: Any
+    cost0: float
+    cost: float
+    n_iters: int
+    converged: bool
+    n_cost: int = 0
+    n_grad: int = 0
+    n_hvp: int = 0
+    n_neg_curvature: int = 0
+    history: list = field(default_factory=list)
+    stopped: str = ''
+    inner: list = field(default_factory=list)
+    inner_trace: list = field(default_factory=list)
+    inner_gram: list = field(default_factory=list)
+    cg_basis: Any = None
+
+def fit(cost_fn: Callable[[Any], jax.Array], z0: Any, optimizer: optax.GradientTransformation | None=None, *, max_iters: int=500, ftol: float=1e-09, patience: int=25, linesearch: bool=False, log_every: int=0) -> FitResult:
+    if optimizer is None:
+        optimizer = optax.lbfgs() if linesearch else optax.adam(0.01)
+    if linesearch:
+        vg_from_state = optax.value_and_grad_from_state(cost_fn)
+
+        @jax.jit
+        def step(z, opt_state):
+            c, g = vg_from_state(z, state=opt_state)
+            updates, opt_state = optimizer.update(g, opt_state, z, value=c, grad=g, value_fn=cost_fn)
+            return (optax.apply_updates(z, updates), opt_state, c)
+    else:
+
+        @jax.jit
+        def step(z, opt_state):
+            c, g = jax.value_and_grad(cost_fn)(z)
+            updates, opt_state = optimizer.update(g, opt_state, z)
+            return (optax.apply_updates(z, updates), opt_state, c)
+    opt_state = optimizer.init(z0)
+    z, best_z = (z0, z0)
+    cost0 = best = None
+    stalled = 0
+    k = 0
+    history: list = []
+    for k in range(1, max_iters + 1):
+        z_next, opt_state, c = step(z, opt_state)
+        c = float(c)
+        if log_every and (k % log_every == 0 or k == 1):
+            print(f'fit iter {k}: cost {c:.6e}', flush=True)
+        if cost0 is None:
+            cost0 = best = c
+        history.append((k, c))
+        if c < best - ftol * abs(best):
+            best, best_z, stalled = (c, z, 0)
+        else:
+            stalled += 1
+            if stalled >= patience:
+                return FitResult(best_z, cost0, best, k, True, k, k, 0, 0, history)
+        z = z_next
+    return FitResult(best_z, cost0, best, k, False, k, k, 0, 0, history)
+
+class PreconditionedLBFGSState(NamedTuple):
+    count: jax.Array
+    params: Any
+    updates: Any
+    diff_params_memory: Any
+    diff_updates_memory: Any
+    weights_memory: jax.Array
+
+def _two_loop(updates, dp_mem, du_mem, rhos, apply_h0, memory_idx):
+    memory_size = rhos.shape[0]
+    indices = (memory_idx + jnp.arange(memory_size)) % memory_size
+
+    def right(vec, idx):
+        dwi, dui = jax.tree.map(lambda x: x[idx], (dp_mem, du_mem))
+        alpha = rhos[idx] * optax.tree.vdot(dwi, vec)
+        return (optax.tree.add_scale(vec, -alpha, dui), alpha)
+    q, alphas = jax.lax.scan(right, updates, indices, reverse=True)
+    r = apply_h0(q)
+
+    def left(vec, idx_alpha):
+        idx, alpha = idx_alpha
+        dwi, dui = jax.tree.map(lambda x: x[idx], (dp_mem, du_mem))
+        beta = rhos[idx] * optax.tree.vdot(dui, vec)
+        return (optax.tree.add_scale(vec, alpha - beta, dwi), beta)
+    r, _ = jax.lax.scan(left, r, (indices, alphas))
+    return r
+
+def scale_by_preconditioned_lbfgs(*, memory_size: int=10, precondition: 'Callable[[Any], Any] | None'=None, scale_init_precond: bool=True) -> optax.GradientTransformation:
+    m_apply = (lambda v: v) if precondition is None else precondition
+
+    def init_fn(params):
+        zeros = jax.tree.map(lambda x: jnp.zeros((memory_size,) + x.shape, x.dtype), params)
+        return PreconditionedLBFGSState(count=jnp.asarray(0, dtype=jnp.int32), params=optax.tree.zeros_like(params), updates=optax.tree.zeros_like(params), diff_params_memory=zeros, diff_updates_memory=zeros, weights_memory=jnp.zeros(memory_size))
+
+    def update_fn(updates, state, params):
+        diff_params = optax.tree.sub(params, state.params)
+        diff_updates = optax.tree.sub(updates, state.updates)
+        sy = optax.tree.vdot(diff_updates, diff_params)
+        weight = jnp.where(sy == 0.0, 0.0, 1.0 / jnp.where(sy == 0.0, 1.0, sy))
+        diff_params, diff_updates, weight = jax.tree.map(lambda x: jnp.where(state.count > 0, x, jnp.zeros_like(x)), (diff_params, diff_updates, weight))
+        idx = state.count % memory_size
+        dp_mem, du_mem, rho_mem = jax.tree.map(lambda mem, x: mem.at[idx].set(x), (state.diff_params_memory, state.diff_updates_memory, state.weights_memory), (diff_params, diff_updates, weight))
+        if scale_init_precond:
+            num = optax.tree.vdot(diff_updates, diff_params)
+            den = optax.tree.vdot(diff_updates, m_apply(diff_updates))
+            gamma = jnp.where(den > 0.0, num / jnp.where(den > 0.0, den, 1.0), 1.0)
+            gamma = jnp.where(state.count == 0, jnp.minimum(1.0 / optax.tree.norm(m_apply(updates)), 1.0), gamma)
+        else:
+            gamma = jnp.asarray(1.0)
+        out = _two_loop(updates, dp_mem, du_mem, rho_mem, lambda v: optax.tree.scale(gamma, m_apply(v)), idx + 1)
+        return (out, PreconditionedLBFGSState(count=state.count + 1, params=params, updates=updates, diff_params_memory=dp_mem, diff_updates_memory=du_mem, weights_memory=rho_mem))
+    return optax.GradientTransformation(init_fn, update_fn)
+
+def preconditioned_lbfgs(*, memory_size: int=10, precondition: 'Callable[[Any], Any] | None'=None, scale_init_precond: bool=True, linesearch: Any=None) -> optax.GradientTransformationExtraArgs:
+    if linesearch is None:
+        linesearch = optax.scale_by_zoom_linesearch(max_linesearch_steps=20, initial_guess_strategy='one')
+    return optax.chain(scale_by_preconditioned_lbfgs(memory_size=memory_size, precondition=precondition, scale_init_precond=scale_init_precond), optax.scale(-1.0), linesearch)
+_PRED_FLOOR = 1e-14
+
+def fit_newton_cg(value_and_grad: Callable[[Any], 'tuple[Any, Any]'], hvp: Callable[[Any, Any], Any], z0: Any, *, cost_fn: 'Callable[[Any], Any] | None'=None, precondition: 'Callable[[Any], Any] | None'=None, max_iters: int=50, max_cg: int=20, cg_forcing: float=0.5, radius: float=1.0, max_radius: float=10000.0, gtol: float=0.0, ftol: float=1e-09, patience: int=10, stall_window: int=20, stall_rel: float=0.05, log_every: int=0, ratio_product: str='accumulated', region_norm: str='euclidean', cg_stop: str='forcing', cg_model_eta: float=0.5, cg_record: bool=False, cg_reorth: str='none', cost_target: 'float | None'=None, cg_recycle: 'Callable[[list, tuple], Callable] | None'=None, cg_budget: str='fixed', cg_forcing_ref: str='gradient', hybrid_length: str='tiers') -> FitResult:
+    if ratio_product not in RATIO_PRODUCTS:
+        raise ValueError(f'ratio_product must be one of {RATIO_PRODUCTS}, got {ratio_product!r}')
+    if region_norm not in TRUST_REGION_NORMS:
+        raise ValueError(f'region_norm must be one of {TRUST_REGION_NORMS}, got {region_norm!r}')
+    if cg_stop not in CG_STOPS:
+        raise ValueError(f'cg_stop must be one of {CG_STOPS}, got {cg_stop!r}')
+    if cg_reorth not in CG_REORTHS:
+        raise ValueError(f'cg_reorth must be one of {CG_REORTHS}, got {cg_reorth!r}')
+    if cg_budget not in CG_BUDGETS:
+        raise ValueError(f'cg_budget must be one of {CG_BUDGETS}, got {cg_budget!r}')
+    if cg_forcing_ref not in CG_FORCING_REFS:
+        raise ValueError(f'cg_forcing_ref must be one of {CG_FORCING_REFS}, got {cg_forcing_ref!r}')
+    if hybrid_length not in HYBRID_LENGTH_RULES:
+        raise ValueError(f'hybrid_length must be one of {tuple(HYBRID_LENGTH_RULES)}, got {hybrid_length!r}')
+    m_apply = (lambda v: v) if precondition is None else precondition
+    value_only = cost_fn if cost_fn is not None else lambda z: value_and_grad(z)[0]
+    counts = {'cost': 0, 'grad': 0, 'hvp': 0, 'neg': 0}
+    inner: list = []
+    inner_trace: list = []
+    inner_gram: list = []
+    last_basis: list = [None]
+
+    def _value(z):
+        counts['cost'] += 1
+        return float(value_only(z))
+
+    def _vg(z):
+        counts['grad'] += 1
+        counts['cost'] += 1
+        v, g = value_and_grad(z)
+        return (float(v), g)
+
+    def _hvp(z, v):
+        counts['hvp'] += 1
+        return hvp(z, v)
+    z = z0
+    f, g = _vg(z)
+    cost0 = best = f
+    best_z = z
+    delta = float(radius)
+    stalled = 0
+    history = [(counts['grad'], f)]
+    improving = [f]
+    stopped = 'max_iters'
+    k = 0
+    reached = (lambda j: False) if cost_target is None else lambda j: j <= float(cost_target)
+
+    def _result(converged: bool, why: str) -> FitResult:
+        return FitResult(best_z, cost0, best, k, converged, counts['cost'], counts['grad'], counts['hvp'], counts['neg'], history, stopped=why, inner=inner, inner_trace=inner_trace, inner_gram=inner_gram, cg_basis=last_basis[0])
+    if reached(best):
+        return _result(False, 'cost_target')
+    hyb_len = None
+    retry = None
+    g_pred = None
+    for k in range(1, max_iters + 1):
+        gnorm = float(jnp.sqrt(optax.tree.vdot(g, g)))
+        if gnorm <= gtol:
+            stopped = 'gtol'
+            break
+        _ref = gnorm if g_pred is None else min(gnorm, g_pred)
+        _forcing = min(cg_forcing, gnorm ** 0.5) * _ref
+        _delta_in = delta
+        _t_cg = time.perf_counter()
+        basis = [] if cg_record or cg_recycle is not None else None
+        if retry is not None:
+            p_r, hp_r, bound_r, solved_r = hybrid_step(retry, hyb_len, delta=delta, norm=region_norm)
+            cg = CGSolve(p_r, bound_r, 0, 0, hp_r, 'hybrid', (), solved_r)
+            basis = None
+        else:
+            cg = _steihaug_cg(g, lambda v: _hvp(z, v), m_apply, max_cg=max_cg, delta=delta, forcing=_forcing, norm=region_norm, stop=cg_stop, model_eta=cg_model_eta, basis=basis, reorth=cg_reorth == 'full', budget=cg_budget, hybrid=hyb_len)
+        p, hit_boundary = (cg.p, cg.hit_boundary)
+        counts['neg'] += cg.n_negative_curvature
+        hp = cg.hp if ratio_product == 'accumulated' else _hvp(z, p)
+        _inner_wall = time.perf_counter() - _t_cg
+        predicted = -(float(optax.tree.vdot(g, p)) + 0.5 * float(optax.tree.vdot(p, hp)))
+        _row = [float(k), float(cg.n_applied), float(CG_EXITS.index(cg.exit)), float(_delta_in), float(_forcing), gnorm, float(jnp.sqrt(optax.tree.vdot(p, p))), float(predicted), float('nan'), 0.0, _inner_wall]
+        inner.append(_row)
+        inner_trace.extend(((float(k), *row) for row in cg.trace))
+        if cg_record and basis is not None:
+            inner_gram.append(cg_gram(basis))
+            last_basis[0] = cg_basis_arrays(basis)
+        if cg_recycle is not None and basis is not None:
+            m_apply = cg_recycle(basis, cg.trace)
+        if predicted <= _PRED_FLOOR * (1.0 + abs(f)):
+            return _result(True, 'predicted_floor')
+        z_try = optax.tree.add(z, p)
+        f_try = _value(z_try)
+        rho = (f - f_try) / predicted if predicted > 0.0 else -1.0
+        _row[8], _row[9] = (float(rho), float(rho > 0.1))
+        if rho < 0.25:
+            delta *= 0.25
+        elif rho > 0.75 and hit_boundary:
+            delta = min(2.0 * delta, max_radius)
+        _mu_line = ''
+        if cg.exit == 'hybrid':
+            _solved = cg.subspace
+            _mu_line = f'  len {_solved.step.length:.4g} x{_solved.mu_eff:.3g} lam {_solved.step.lam:.3g} rank {_solved.step.rank}/{len(_solved.sub.b)}'
+            hyb_len = hybrid_next_length(_solved.step.length, rho, hybrid_length)
+        retry = cg.subspace.sub if cg.exit == 'hybrid' and (not rho > 0.1) else None
+        if log_every and (k % log_every == 0 or k == 1):
+            print(f'newton-cg iter {k}: cost {f:.6e} -> {f_try:.6e}  rho {rho:+.3f}  delta {delta:.3e}  |g| {gnorm:.3e}  hvps {counts['hvp']}  negcurv {counts['neg']}  cg {cg.n_applied} {cg.exit}' + _mu_line, flush=True)
+        if cg_forcing_ref == 'predicted':
+            _gp = optax.tree.add(g, hp)
+            g_pred = float(jnp.sqrt(optax.tree.vdot(_gp, _gp))) if rho > 0.1 else None
+        if rho > 0.1:
+            z = z_try
+            f, g = _vg(z)
+            history.append((counts['grad'], f))
+            if f < best - ftol * abs(best):
+                best, best_z, stalled = (f, z, 0)
+                improving.append(f)
+            else:
+                stalled += 1
+            if reached(best):
+                return _result(False, 'cost_target')
+        else:
+            stalled += 1
+        if stalled >= patience:
+            return _result(True, 'patience')
+        if stall_window > 0 and len(improving) > stall_window:
+            j_then, j_now = (improving[-1 - stall_window], improving[-1])
+            if (j_then - j_now) / max(abs(j_then), 1e-300) < stall_rel:
+                return _result(True, 'stall_window')
+    return _result(stopped == 'gtol', stopped)
+
+def _to_boundary(p, d, delta: float, quad: 'tuple | None'=None):
+    dd, pd, pp = (float(optax.tree.vdot(d, d)), float(optax.tree.vdot(p, d)), float(optax.tree.vdot(p, p))) if quad is None else quad
+    disc = max(pd * pd - dd * (pp - delta * delta), 0.0)
+    tau = (-pd + disc ** 0.5) / dd if dd > 0.0 else 0.0
+    return (optax.tree.add_scale(p, tau, d), tau)
+TRUST_REGION_NORMS: tuple[str, ...] = ('euclidean', 'm_inverse')
+CG_EXITS: tuple[str, ...] = ('forcing', 'boundary', 'negative_curvature', 'max_cg', 'model', 'hybrid')
+CG_STOPS: tuple[str, ...] = ('forcing', 'model')
+CG_FORCING_REFS: tuple[str, ...] = ('gradient', 'predicted')
+CG_REORTHS: tuple[str, ...] = ('none', 'full')
+CG_BUDGETS: tuple[str, ...] = ('fixed', 'accelerating', 'hybrid')
+CG_BUDGET_CEILING: float = 1.5
+NEWTON_CG_INNER_COLUMNS: tuple[str, ...] = ('k', 'n_cg', 'exit', 'delta', 'forcing', 'gnorm', 'p_norm', 'predicted', 'rho', 'accepted', 'inner_wall_s')
+CG_TRACE_COLUMNS: tuple[str, ...] = ('n_cg', 'r_norm', 'rz', 'model', 'p_norm', 'p_m_inv', 'curv')
+RATIO_PRODUCTS: tuple[str, ...] = ('accumulated', 'recomputed')
+
+class CGSolve(NamedTuple):
+    p: Any
+    hit_boundary: bool
+    n_applied: int
+    n_negative_curvature: int
+    hp: Any
+    exit: str
+    trace: tuple = ()
+    subspace: Any = None
+
+def _steihaug_cg(g, apply_h, m_apply, *, max_cg, delta, forcing, norm: str='euclidean', stop: str='forcing', model_eta: float=0.5, basis: 'list | None'=None, reorth: bool=False, budget: str='fixed', directions: 'list | None'=None, hybrid: 'float | None'=None) -> CGSolve:
+    if norm not in TRUST_REGION_NORMS:
+        raise ValueError(f'norm must be one of {TRUST_REGION_NORMS}, got {norm!r}')
+    p = jax.tree.map(jnp.zeros_like, g)
+    hp = jax.tree.map(jnp.zeros_like, g)
+    r = jax.tree.map(lambda a: -a, g)
+    y = m_apply(r)
+    d = y
+    rz = float(optax.tree.vdot(r, y))
+    w = r
+    pmp = 0.0
+    hit_boundary = False
+    n_applied = 0
+    n_neg = 0
+    why = 'max_cg'
+    trace: list = []
+
+    def _boundary(p, hp, d, hd, quad):
+        p_b, tau = _to_boundary(p, d, delta, quad)
+        return (p_b, optax.tree.add_scale(hp, tau, hd), tau)
+    if stop not in CG_STOPS:
+        raise ValueError(f'stop must be one of {CG_STOPS}, got {stop!r}')
+    if budget not in CG_BUDGETS:
+        raise ValueError(f'budget must be one of {CG_BUDGETS}, got {budget!r}')
+    if reorth and basis is None:
+        basis = []
+    limit = max_cg
+    decade = max(1, max_cg // 2)
+    ceiling = int(math.floor(CG_BUDGET_CEILING * max_cg))
+    qs = [0.0]
+    q_prev = None
+    hdirs = directions if directions is not None else [] if budget == 'hybrid' else None
+    cap_length = None
+
+    def _note(p, hp, r_norm, rz_now, pmp_now, curv_now):
+        model = float(optax.tree.vdot(g, p)) + 0.5 * float(optax.tree.vdot(p, hp))
+        p_norm = float(jnp.sqrt(optax.tree.vdot(p, p)))
+        trace.append((float(n_applied), float(r_norm), float(rz_now), model, p_norm, math.sqrt(max(pmp_now, 0.0)), float(curv_now)))
+        return model
+    _note(p, hp, float(jnp.sqrt(optax.tree.vdot(r, r))), rz, pmp, float('nan'))
+    if basis is not None:
+        basis.append((r, y, rz))
+    while n_applied < limit:
+        hd = apply_h(d)
+        n_applied += 1
+        curv = float(optax.tree.vdot(d, hd))
+        pw = float(optax.tree.vdot(p, w))
+        dw = float(optax.tree.vdot(d, w))
+        quad = (dw, pw, pmp) if norm == 'm_inverse' else None
+        if curv <= 0.0:
+            n_neg += 1
+            why = 'negative_curvature'
+            if delta is None:
+                if n_applied == 1:
+                    p, hp = (d, hd)
+                    pmp = dw
+            else:
+                p, hp, tau = _boundary(p, hp, d, hd, quad)
+                hit_boundary = True
+                pmp = pmp + 2.0 * tau * pw + tau * tau * dw
+            _note(p, hp, float('nan'), float('nan'), pmp, curv)
+            break
+        alpha = rz / curv
+        if hdirs is not None:
+            hdirs.append((d, hd, w, alpha))
+        p_next = optax.tree.add_scale(p, alpha, d)
+        pmp_next = pmp + 2.0 * alpha * pw + alpha * alpha * dw
+        if delta is not None and (math.sqrt(max(pmp_next, 0.0)) >= delta if norm == 'm_inverse' else float(jnp.sqrt(optax.tree.vdot(p_next, p_next))) >= delta):
+            p, hp, tau = _boundary(p, hp, d, hd, quad)
+            hit_boundary = True
+            why = 'boundary'
+            pmp = pmp + 2.0 * tau * pw + tau * tau * dw
+            _note(p, hp, float('nan'), float('nan'), pmp, curv)
+            break
+        p = p_next
+        pmp = pmp_next
+        hp = optax.tree.add_scale(hp, alpha, hd)
+        r = optax.tree.add_scale(r, -alpha, hd)
+        if reorth:
+            r = _m_orthogonalise(r, basis)
+        r_norm = float(jnp.sqrt(optax.tree.vdot(r, r)))
+        if stop == 'forcing' and r_norm <= forcing:
+            why = 'forcing'
+            _note(p, hp, r_norm, float('nan'), pmp, curv)
+            break
+        y = m_apply(r)
+        rz_next = float(optax.tree.vdot(r, y))
+        if basis is not None:
+            basis.append((r, y, rz_next))
+        q = _note(p, hp, r_norm, rz_next, pmp, curv)
+        if stop == 'model' and q_prev is not None and (n_applied * (q_prev - q) <= model_eta * -q):
+            why = 'model'
+            break
+        q_prev = q
+        if budget == 'accelerating':
+            qs.append(q)
+            if n_applied == limit and limit + decade <= ceiling:
+                if len(qs) > 2 * decade and qs[-1 - decade] - qs[-1] > qs[0] - qs[decade]:
+                    limit += decade
+        if budget == 'hybrid' and n_applied == max_cg and (cap_length is None):
+            cap_length = math.sqrt(max(pmp, 0.0))
+            limit = ceiling
+        beta = rz_next / rz
+        d = optax.tree.add_scale(y, beta, d)
+        w = optax.tree.add_scale(r, beta, w)
+        rz = rz_next
+    if cap_length is not None and why != 'negative_curvature':
+        sub = hybrid_subspace(hdirs, g, cap_length)
+        p_h, hp_h, bound, solved = hybrid_step(sub, hybrid, delta=delta, norm=norm)
+        return CGSolve(p_h, bound, n_applied, n_neg, hp_h, 'hybrid', tuple(trace), solved)
+    return CGSolve(p, hit_boundary, n_applied, n_neg, hp, why, tuple(trace))
+
+def _m_orthogonalise(r, basis: list):
+    for _ in range(2):
+        for r_j, y_j, rz_j in basis:
+            r = optax.tree.add_scale(r, -float(optax.tree.vdot(r, y_j)) / rz_j, r_j)
+    return r
+
+def cg_basis_arrays(basis: list) -> tuple:
+    r = np.stack([np.asarray(b[0], dtype=np.float64).reshape(-1) for b in basis])
+    y = np.stack([np.asarray(b[1], dtype=np.float64).reshape(-1) for b in basis])
+    return (r, y, np.asarray([float(b[2]) for b in basis], dtype=np.float64))
+
+def cg_gram(basis: list) -> np.ndarray:
+    r, y, rz = cg_basis_arrays(basis)
+    s = 1.0 / np.sqrt(rz)
+    return r @ y.T * np.outer(s, s)
+CG_RITZ_REL_RESIDUAL: float = 0.01
+CG_RITZ_GHOST_REL: float = 0.001
+
+def cg_lanczos(trace_curv, rz_basis) -> tuple:
+    curv = np.asarray(trace_curv, float)
+    rz = np.asarray(rz_basis, float)
+    m = 0
+    while m + 1 < len(curv) and np.isfinite(curv[m + 1]) and (m < len(rz)):
+        m += 1
+    alpha = rz[:m] / curv[1:m + 1]
+    beta = np.asarray([rz[j + 1] / rz[j] if j + 1 < len(rz) else np.nan for j in range(m)])
+    return (alpha, beta, m)
+
+def cg_ritz_pairs(r, y, rz, alpha, beta, m: int, *, max_pairs: int, rel_residual: float=CG_RITZ_REL_RESIDUAL, ghost_rel: float=CG_RITZ_GHOST_REL) -> tuple:
+    t = np.zeros((m, m))
+    for j in range(m):
+        t[j, j] = 1.0 / alpha[j] + (beta[j - 1] / alpha[j - 1] if j > 0 else 0.0)
+        if j + 1 < m:
+            t[j, j + 1] = t[j + 1, j] = np.sqrt(beta[j]) / alpha[j]
+    th, s = np.linalg.eigh(t)
+    b_m = np.sqrt(beta[m - 1]) / alpha[m - 1] if np.isfinite(beta[m - 1]) else np.nan
+    res = b_m * np.abs(s[m - 1, :])
+    sign = (-1.0) ** np.arange(m)
+    scale = 1.0 / np.sqrt(rz[:m])
+    gram = r[:m] @ y[:m].T * np.outer(scale, scale)
+    gram = 0.5 * (gram + gram.T)
+    report, kept = ([], [])
+    for i in np.argsort(th)[::-1]:
+        c = sign * s[:, i]
+        nrm2 = float(c @ gram @ c)
+        ghost = any((abs(th[i] - th[k]) <= ghost_rel * th[k] for k in kept))
+        ok = bool(np.isfinite(res[i]) and res[i] <= rel_residual * th[i] and (nrm2 > 0.0))
+        report.append(dict(theta=float(th[i]), rel_residual=float(res[i] / th[i]), norm2=nrm2, ghost=ghost, kept=bool(ok and (not ghost) and (len(kept) < max_pairs))))
+        if report[-1]['kept']:
+            kept.append(i)
+    if not kept:
+        return (np.zeros(0), np.zeros((r.shape[1], 0)), report)
+    c = sign[:, None] * s[:, kept] * scale[:m, None]
+    cm = sign[:, None] * s[:, kept]
+    gram_sel = cm.T @ gram @ cm
+    lower = np.linalg.cholesky(gram_sel)
+    theta = th[kept]
+    ctheta = gram_sel * theta[None, :]
+    li = np.linalg.inv(lower)
+    b = li @ (0.5 * (ctheta + ctheta.T)) @ li.T
+    th2, w = np.linalg.eigh(0.5 * (b + b.T))
+    order = np.argsort(th2)[::-1]
+    coef = c @ li.T @ w[:, order]
+    return (th2[order], y[:m].T @ coef, report)
+
+def cg_projection(directions: list, g) -> tuple:
+    d = np.stack([np.asarray(x[0], dtype=np.float64).reshape(-1) for x in directions])
+    hd = np.stack([np.asarray(x[1], dtype=np.float64).reshape(-1) for x in directions])
+    w = np.stack([np.asarray(x[2], dtype=np.float64).reshape(-1) for x in directions])
+    gg = np.asarray(g, dtype=np.float64).reshape(-1)
+    a = d @ hd.T
+    s = d @ w.T
+    return (0.5 * (a + a.T), 0.5 * (s + s.T), d @ gg, d, hd)
+KRYLOV_RANK_RCOND: float = 1e-10
+
+class SubspaceStep(NamedTuple):
+    c: np.ndarray
+    lam: float
+    model: float
+    length: float
+    rank: int
+
+def krylov_hybrid_step(a, s, b, *, length: 'float | None'=None) -> SubspaceStep:
+    a = np.asarray(a, dtype=np.float64)
+    s = np.asarray(s, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    unit = 1.0 / np.sqrt(np.diag(s))
+    lam_s, q = np.linalg.eigh(s * np.outer(unit, unit))
+    keep = lam_s > KRYLOV_RANK_RCOND * max(float(lam_s.max()), 0.0)
+    basis = unit[:, None] * (q[:, keep] / np.sqrt(lam_s[keep])[None, :])
+    ahat = basis.T @ a @ basis
+    theta, u = np.linalg.eigh(0.5 * (ahat + ahat.T))
+    if theta.min() <= 0.0:
+        raise ValueError(f'krylov_hybrid_step: the projected curvature is not positive (min {theta.min():.3e})')
+    beta = u.T @ (basis.T @ b)
+
+    def _norm(lam: float) -> float:
+        return float(np.sqrt(np.sum((beta / (theta + lam)) ** 2)))
+    lam = 0.0
+    if length is not None and _norm(0.0) > length:
+        lo, hi = (0.0, float(np.linalg.norm(beta)) / float(length))
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            if _norm(mid) > length:
+                lo = mid
+            else:
+                hi = mid
+        lam = hi
+    c = basis @ (u @ (-beta / (theta + lam)))
+    return SubspaceStep(c=c, lam=float(lam), model=float(b @ c + 0.5 * c @ a @ c), length=float(np.sqrt(max(float(c @ s @ c), 0.0))), rank=int(keep.sum()))
+
+class HybridSubspace(NamedTuple):
+    a: np.ndarray
+    s: np.ndarray
+    e: np.ndarray
+    b: np.ndarray
+    d: np.ndarray
+    hd: np.ndarray
+    l0: float
+    shape: tuple
+
+class HybridSolve(NamedTuple):
+    sub: HybridSubspace
+    step: SubspaceStep
+    mu_eff: float
+HYBRID_LENGTH_UPDATE: tuple = ((0.9, 2.0), (0.75, 1.0), (0.25, 0.5), (-math.inf, 0.25))
+HYBRID_LENGTH_EXACT: float = 1.0
+HYBRID_LENGTH_RULES: dict[str, tuple[float, float, float]] = {'tiers': (0.0, 0.0, 0.0), 'continuous': (1.0, 1.0, 1.0), 'growth': (0.0, 0.0, 1.0)}
+
+def hybrid_length_factor(rho: float, ramp: 'tuple[float, float, float]') -> float:
+    ups = sorted(((t, f) for t, f in HYBRID_LENGTH_UPDATE if t > -math.inf))
+    ends = [t for t, _f in ups[1:]] + [HYBRID_LENGTH_EXACT]
+    out = HYBRID_LENGTH_UPDATE[-1][1]
+    lower = out
+    for (t, f), t_end, w in zip(ups, ends, ramp):
+        if w == 0.0:
+            s = 1.0 if rho >= t else 0.0
+        else:
+            s = min(max((rho - t) / (w * (t_end - t)), 0.0), 1.0)
+        out += (f - lower) * s
+        lower = f
+    return out
+
+def hybrid_next_length(achieved: float, rho: float, rule: str='tiers') -> float:
+    if rule not in HYBRID_LENGTH_RULES:
+        raise ValueError(f'hybrid_length must be one of {tuple(HYBRID_LENGTH_RULES)}, got {rule!r}')
+    if rule == 'tiers':
+        return float(achieved) * next((f for t, f in HYBRID_LENGTH_UPDATE if rho >= t))
+    return float(achieved) * hybrid_length_factor(rho, HYBRID_LENGTH_RULES[rule])
+
+def hybrid_subspace(directions: list, g, l0: float) -> HybridSubspace:
+    if len(jax.tree.leaves(g)) != 1:
+        raise ValueError('the hybrid budget needs an array-valued control, not a pytree')
+    a, s, b, d, hd = cg_projection(directions, g)
+    e = d @ d.T
+    return HybridSubspace(a, s, 0.5 * (e + e.T), b, d, hd, float(l0), tuple(np.shape(g)))
+
+def hybrid_step(sub: HybridSubspace, length: 'float | None', *, delta=None, norm: str='euclidean') -> tuple:
+    target = sub.l0 if length is None else float(length)
+    bound = False
+    if delta is not None and norm == 'm_inverse' and (target > delta):
+        target, bound = (float(delta), True)
+    st = krylov_hybrid_step(sub.a, sub.s, sub.b, length=target)
+
+    def _e(step):
+        return float(np.sqrt(max(float(step.c @ sub.e @ step.c), 0.0)))
+    if delta is not None and norm == 'euclidean' and (_e(st) > delta):
+        lo, hi = (0.0, target)
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            if _e(krylov_hybrid_step(sub.a, sub.s, sub.b, length=mid)) > delta:
+                hi = mid
+            else:
+                lo = mid
+        target, bound = (lo, True)
+        st = krylov_hybrid_step(sub.a, sub.s, sub.b, length=target)
+    p = jnp.asarray((st.c @ sub.d).reshape(sub.shape))
+    hp = jnp.asarray((st.c @ sub.hd).reshape(sub.shape))
+    return (p, hp, bound, HybridSolve(sub, st, st.length / sub.l0 if sub.l0 > 0.0 else 0.0))
+STEPPED_HISTORY_COLUMNS: tuple[str, ...] = ('k', 'J', 'feasibility', 'adjoint_residual', 'merit', 'multiplier', 'penalty', 'du', 'omega', 'rho_sweep', 'kind', 'step', 'level')
+TRACKING_MODES: tuple[str, ...] = ('level', 'strict', 'off')
+
+class GradientReading(NamedTuple):
+    g: Any
+    adjoint_residual: float
+    multiplier: float = 0.0
+    penalty: float = 0.0
+    g_penalty: Any = None
+
+@dataclass(frozen=True)
+class SteppedStateResult:
+    controls: Any
+    cost0: float
+    cost: float
+    n_iters: int
+    converged: bool
+    n_cost: int = 0
+    n_grad: int = 0
+    n_hvp: int = 0
+    n_neg_curvature: int = 0
+    n_state_steps: int = 0
+    n_init_solves: int = 0
+    n_skipped: int = 0
+    n_backtracks: int = 0
+    n_retarded: int = 0
+    n_untracked: int = 0
+    n_relaxed: int = 0
+    n_accepted: int = 0
+    n_catch_up: int = 0
+    omega: float = float('nan')
+    rho_state_max: float = float('nan')
+    alpha: float = float('nan')
+    tracking: str = 'level'
+    feasibility_ref: float = float('nan')
+    feasibility_max: float = float('nan')
+    feasibility_target: float = float('nan')
+    feasible: bool = False
+    design_gradient: str = 'augmented'
+    stopped: str = 'max_iters'
+    gradient_ratio: float = float('nan')
+    history: list = field(default_factory=list)
+    feasibility: float = float('nan')
+    adjoint_residual: float = float('nan')
+
+def infeasibility_weight(rho: float) -> float:
+    r = float(min(max(rho, 0.0), 0.999))
+    return 1.0 / (1.0 - r) ** 2
+
+def fit_stepped_state(z0: Any, *, state_step: Callable[..., tuple], gradient_at_state: Callable[[Any], 'GradientReading | tuple'], cost_at_state: Callable[[Any], float], rho: float, accept: Callable[[], None] | None=None, preconditioner: Callable[[Any], Any] | None=None, hessian_apply: Callable[[Any, Any], Any] | None=None, design: str='precond', state_relaxation: float | None=None, cost0_scale: float | None=None, max_iters: int=200, memory: int=10, max_cg: int=10, cg_forcing: float=0.5, max_backtracks: int=8, curvature_floor: float=1e-12, tracking: str='level', feasibility_target: float=1.0, catch_up: float=0.25, stall_gtol: float=0.01, tol: float=1e-08, callback: Callable[[int, float, Any], None] | None=None) -> SteppedStateResult:
+    if design not in ('precond', 'lbfgs', 'newton'):
+        raise ValueError(f'design must be precond|lbfgs|newton, got {design!r}')
+    if design == 'newton' and hessian_apply is None:
+        raise ValueError("design='newton' needs `hessian_apply`; it is the block's whole content")
+    if tracking not in TRACKING_MODES:
+        raise ValueError(f'tracking must be one of {TRACKING_MODES}, got {tracking!r}')
+    if not feasibility_target > 0.0:
+        raise ValueError(f'feasibility_target must be positive, got {feasibility_target!r}')
+    alpha = infeasibility_weight(rho)
+    rho_c = min(max(float(rho), 1e-06), 0.999)
+    step_hold = [1.0]
+    held_steps = [0]
+    h_ref = [float('inf')]
+    h_max = [float('-inf')]
+    retard_cap = max(1, int(-11.5129 / math.log(rho_c)) + 1)
+    omega0 = None if state_relaxation is None else float(state_relaxation)
+    omega_hold = [omega0]
+    rho_worst = [0.0]
+    z = z0
+    dmem: list = []
+    counts = {'cost': 0, 'grad': 0, 'state': 0, 'skip': 0, 'back': 0, 'retard': 0, 'untracked': 0, 'hvp': 0, 'neg': 0, 'relax': 0, 'accepted': 0, 'catch': 0}
+    augmented = [True]
+    history: list = []
+    scale = [1.0 if cost0_scale is None else float(cost0_scale)]
+
+    def _reading(raw: Any) -> GradientReading:
+        if isinstance(raw, GradientReading):
+            return raw
+        g, a = raw
+        augmented[0] = False
+        return GradientReading(g=g, adjoint_residual=float(a))
+
+    def _merit(z_trial: Any) -> tuple:
+        if omega_hold[0] is None:
+            du, h = state_step(z_trial)
+            r_sweep = float('nan')
+        else:
+            du, h, r_sweep = state_step(z_trial, omega_hold[0])
+        counts['state'] += 1
+        rd = _reading(gradient_at_state(z_trial))
+        counts['grad'] += 1
+        j = float(cost_at_state(z_trial))
+        counts['cost'] += 1
+        mult = float(rd.multiplier)
+        pen = float(rd.penalty)
+        la = j + mult + 0.5 * alpha * pen
+        if rd.g_penalty is None:
+            augmented[0] = False
+            g_la = rd.g
+        else:
+            g_la = optax.tree.add_scale(rd.g, alpha, rd.g_penalty)
+        return (la, j, g_la, float(h), float(rd.adjoint_residual), float(du), r_sweep, mult, pen)
+
+    def _adapt_omega(r_obs: float) -> None:
+        rho_worst[0] = max(rho_worst[0], r_obs)
+        if r_obs >= 1.0:
+            omega_hold[0] = max(omega_hold[0] * 0.5, 1e-06)
+            counts['relax'] += 1
+        elif omega0 is not None:
+            omega_hold[0] = min(omega_hold[0] * 1.25, omega0)
+
+    def _ratchet(h_now: float, h_before: float, full: bool) -> None:
+        if tracking == 'off' or not math.isfinite(h_ref[0]):
+            return
+        u = float(h_ref[0])
+        if full:
+            h_ref[0] = min(u, float(h_now))
+        else:
+            h_ref[0] = min(u, max(0.5 * u, float(h_now) + 0.5 * (float(h_before) - float(h_now))))
+
+    def _feasible() -> bool:
+        return h_ref[0] <= feasibility_target
+
+    def _row(k: int, j: float, h: float, a: float, la: float, mult: float, pen: float, du: float, r: float, kind: int, step: float) -> None:
+        history.append((float(k), float(j), float(h), float(a), float(la), float(mult), float(pen), float(du), float('nan') if omega_hold[0] is None else float(omega_hold[0]), float(r), float(kind), float(step), float(h_ref[0])))
+    la, j, g, h, a, du, _r0, mult, pen = _merit(z)
+    if cost0_scale is None:
+        scale[0] = max(float(j), 1e-300)
+    if accept is not None:
+        accept()
+    j0 = float(j)
+    if tracking == 'strict':
+        h_ref[0] = float(h)
+    best = [float(j), z]
+    _row(0, j0, h, a, la, mult, pen, du, float('nan'), 0, 0.0)
+    if callback is not None:
+        callback(0, j0, z)
+
+    def _pure_step(k: int, full: bool=False) -> float:
+        nonlocal la, j, g, h, a, du, mult, pen
+        counts['retard'] += 1
+        h_before = float(h)
+        la, j, g, h, a, du, r_held, mult, pen = _merit(z)
+        if omega_hold[0] is not None:
+            _adapt_omega(float(r_held))
+        if full:
+            _ratchet(h, h_before, True)
+        if accept is not None:
+            accept()
+        if float(j) < best[0]:
+            best[:] = [float(j), z]
+        _row(k, j, h, a, la, mult, pen, du, r_held, 2, 0.0)
+        return float(r_held)
+
+    def _catch_up(k: int) -> int:
+        nonlocal h
+        if omega_hold[0] is None or tracking == 'off' or (not math.isfinite(h_ref[0])):
+            return 0
+        n = 0
+        while h > catch_up * max(h_ref[0], 1.0) and n < retard_cap:
+            du_c, h_c, r_c = state_step(z, omega_hold[0])
+            counts['state'] += 1
+            counts['catch'] += 1
+            _adapt_omega(float(r_c))
+            if accept is not None:
+                accept()
+            j_c = float(cost_at_state(z))
+            counts['cost'] += 1
+            h = float(h_c)
+            _row(k, j_c, h, float('nan'), float('nan'), float('nan'), float('nan'), du_c, r_c, 3, 0.0)
+            n += 1
+            if float(r_c) >= 1.0 and n >= 3:
+                break
+        if n:
+            _pure_step(k)
+        return n
+
+    def _drain(k: int) -> bool:
+        r_last = [float('nan')]
+
+        def _need() -> int:
+            r = r_last[0] if 0.0 < r_last[0] < 1.0 else rho_c
+            if not (math.isfinite(h_ref[0]) and h_ref[0] > feasibility_target):
+                return 0
+            return int(math.ceil(math.log(h_ref[0] / feasibility_target) / math.log(1.0 / r)))
+        cap = max(retard_cap, 3 * _need())
+        n, extended = (0, False)
+        while not _feasible() and n < min(cap, 1000):
+            r_last[0] = _pure_step(k, full=True)
+            n += 1
+            if n >= cap and (not extended) and (0.0 < r_last[0] < 1.0):
+                cap, extended = (n + max(retard_cap, 3 * _need()), True)
+            if math.isfinite(r_last[0]) and r_last[0] >= 1.0 and (n >= retard_cap):
+                break
+        return _feasible()
+    converged = False
+    stopped = 'max_iters'
+    moves: list = []
+    g0_norm = [max(float(jnp.sqrt(optax.tree.vdot(g, g))), 1e-300)]
+    for k in range(1, max_iters + 1):
+        _catch_up(k)
+        if design == 'lbfgs' and dmem:
+            s_mem = jax.tree.map(lambda *a: jnp.stack(a), *[p[0] for p in dmem])
+            y_mem = jax.tree.map(lambda *a: jnp.stack(a), *[p[1] for p in dmem])
+            rhos = jnp.asarray([p[2] for p in dmem])
+            gam = dmem[-1][3]
+
+            def _h0(v: Any, gam: float=gam) -> Any:
+                return jax.tree.map(lambda x: gam * x, preconditioner(v) if preconditioner is not None else v)
+            d = _two_loop(jax.tree.map(lambda x: -x, g), s_mem, y_mem, rhos, _h0, 0)
+        elif design == 'newton':
+            _gn = float(jnp.sqrt(optax.tree.vdot(g, g)))
+            d, _, _n_hv, _n_neg, *_ = _steihaug_cg(g, lambda v: hessian_apply(z, v), (lambda v: v) if preconditioner is None else preconditioner, max_cg=max_cg, delta=None, forcing=min(cg_forcing, _gn ** 0.5) * _gn)
+            counts['hvp'] += _n_hv
+            counts['neg'] += _n_neg
+        else:
+            pg = preconditioner(g) if preconditioner is not None else g
+            d = jax.tree.map(lambda x: -x, pg)
+        gd = float(optax.tree.vdot(g, d))
+        if gd >= 0.0:
+            pg = preconditioner(g) if preconditioner is not None else g
+            d = jax.tree.map(lambda x: -x, pg)
+            counts['skip'] += 1
+        dmax = float(optax.tree.norm(d, ord=jnp.inf))
+        if dmax <= 0.0:
+            if _feasible() or _drain(k):
+                converged, stopped = (True, 'converged')
+            else:
+                stopped = 'retardation_cap'
+            break
+        step = min(step_hold[0], 1.0 / dmax)
+        taken = False
+        caught_up = False
+        for _ in range(max_backtracks):
+            z_try = optax.tree.add_scale(z, step, d)
+            la_try, j_try, g_try, h_try, a_try, du_try, r_try, m_try, p_try = _merit(z_try)
+            if omega_hold[0] is not None:
+                _adapt_omega(float(r_try))
+            tracked = tracking == 'off' or h_try <= max(h_ref[0], 1.0)
+            if tracked and la_try < la:
+                taken = True
+                break
+            counts['back'] += 1
+            if not tracked:
+                counts['untracked'] += 1
+                if h > catch_up * max(h_ref[0], 1.0) and _catch_up(k):
+                    caught_up = True
+                    break
+            step *= 0.5
+        if caught_up:
+            continue
+        if not taken:
+            if held_steps[0] >= retard_cap:
+                stopped = 'retardation_cap'
+                break
+            held_steps[0] += 1
+            _pure_step(k)
+            continue
+        held_steps[0] = 0
+        counts['accepted'] += 1
+        if tracking != 'off' and h_try > max(h_ref[0], 1.0):
+            raise RuntimeError(f'fit_stepped_state accepted a design step at feasibility {h_try:.4g} above its tracking bound {h_ref[0]:.4g}: the condition is not enforced')
+        if tracking == 'level' and (not math.isfinite(h_ref[0])):
+            h_ref[0] = float(h_try)
+        h_max[0] = max(h_max[0], float(h_try))
+        step_hold[0] = min(1.0, step * 2.0 * dmax)
+        moves.append((float(step * dmax), float(la_try)))
+        if accept is not None:
+            accept()
+        s = jax.tree.map(lambda b, x: b - x, z_try, z)
+        y = jax.tree.map(lambda b, x: b - x, g_try, g)
+        if design == 'lbfgs':
+            my = preconditioner(y) if preconditioner is not None else y
+            sy = float(optax.tree.vdot(s, y))
+            ymy = float(optax.tree.vdot(y, my))
+            nrm = (float(optax.tree.vdot(s, s)) * ymy) ** 0.5
+            if sy > curvature_floor * max(nrm, 1e-300) and ymy > 0.0:
+                dmem.append((s, y, 1.0 / sy, sy / ymy))
+                if len(dmem) > memory:
+                    dmem.pop(0)
+            else:
+                counts['skip'] += 1
+        moved = abs(la - la_try)
+        z, la, j, g, h, a = (z_try, la_try, j_try, g_try, h_try, a_try)
+        du, mult, pen = (du_try, m_try, p_try)
+        if float(j) < best[0]:
+            best = [float(j), z]
+        _row(k, j, h, a, la, mult, pen, du, r_try, 1, step * dmax)
+        if callback is not None:
+            callback(k, float(j), z)
+        if moved <= tol * max(abs(la), 1.0):
+            if _feasible() or _drain(k):
+                converged, stopped = (True, 'converged')
+            else:
+                stopped = 'retardation_cap'
+            break
+    _g_ratio = float(jnp.sqrt(optax.tree.vdot(g, g))) / g0_norm[0]
+    if len(moves) >= 5:
+        _recent = moves[-5:]
+        _merit_move = abs(_recent[0][1] - _recent[-1][1]) / max(abs(_recent[0][1]), 1e-300)
+        _g_now = float(jnp.sqrt(optax.tree.vdot(g, g)))
+        if max((m for m, _ in _recent)) < 0.001 and _merit_move < 0.001 and (_g_now > stall_gtol * g0_norm[0]):
+            converged, stopped = (False, 'stalled')
+    return SteppedStateResult(controls=best[1], cost0=j0, cost=best[0], n_iters=counts['accepted'] + counts['retard'], converged=converged, n_cost=counts['cost'], n_grad=counts['grad'], n_hvp=counts['hvp'], n_neg_curvature=counts['neg'], n_state_steps=counts['state'], n_skipped=counts['skip'], n_backtracks=counts['back'], n_retarded=counts['retard'], n_untracked=counts['untracked'], n_relaxed=counts['relax'], n_accepted=counts['accepted'], n_catch_up=counts['catch'], omega=float('nan') if omega_hold[0] is None else float(omega_hold[0]), rho_state_max=float('nan') if omega0 is None else float(rho_worst[0]), alpha=float(alpha), tracking=tracking, feasibility_ref=float(h_ref[0]), feasibility_max=float(h_max[0]) if counts['accepted'] else float('nan'), feasibility_target=float(feasibility_target), feasible=bool(_feasible()), design_gradient='augmented' if augmented[0] else 'reduced', stopped=stopped, history=history, feasibility=float(h), adjoint_residual=float(a), gradient_ratio=_g_ratio)

@@ -1,0 +1,17 @@
+# Grounding-line states. MISMIP+ at 2 km is COMPASS's spun-up steady state (11,562 cells,
+# 7,984 grounded and 3,383 afloat, every iced cell dynamic), so both sides of the grounding
+# line are populated. Its run is patched to zero duration (the case writes its output on
+# startup), so the one record is the startup first-order solve on landice_grid.nc. COMPASS
+# runs it on 4 ranks at least. The pair differs in config_use_glp alone, on the same
+# geometry, which isolates the grounded fraction's factor on basal friction.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+mismipplus_2000m_fo_gl	landice/mismipplus/smoke_test/2000m	config_stop_time='0001-01-01_00:00:00'
+mismipplus_2000m_fo_gl_noglp	landice/mismipplus/smoke_test/2000m	config_stop_time='0001-01-01_00:00:00' config_use_glp=.false.
+# A small grounding-line state: spin_up builds its mesh with make_planar_hex_mesh at the
+# [mesh] resolution, 8000 m by default (about 959 cells), on the same MISMIP+ trough bed. It
+# starts from a uniform 100 m (init_thickness), not the steady state, so the grounding line
+# sits where the bed crosses -H rho_i / rho_o: grounded and floating cells are adjacent.
+# Zero duration, as above (the stock case runs to year 20001).
+mismipplus_8000m_spin_up_gl	landice/mismipplus/spin_up	config_stop_time='0001-01-01_00:00:00'
+# The stock 5-year transient (the row above without its stop_time patch) is the grounding
+# line's migration under MALI's adaptive step.

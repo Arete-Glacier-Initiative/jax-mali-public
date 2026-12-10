@@ -1,0 +1,23 @@
+! configs/mali.jaxmali — MALI'S OWN KERNEL AT EVERY DECLARED-VARIANT SITE.
+!
+! The reference configuration, as a file. Every gate whose comparison basis is MALI, or a banked
+! number derived from MALI, selects it explicitly: the resolver's defaults are smooth at the sites
+! that have passed their invariant, so a MALI-comparing gate that inherited the defaults would
+! compare a different model. `reference.pin_mali_modes` and `reference.pin_mali_config` load this
+! file, so the pin is data, not a second copy of the resolution in Python.
+!
+! What it does and does not claim. Selecting these values runs MALI's own kernel at every
+! declared-variant site (the hard boolean, not its smooth twin), and reproduces jaxmali's
+! pre-variant model bitwise (`test_every_declared_variants_default_is_BITWISE_the_pre_variant_model`).
+! It does not reproduce MALI's executable bitwise: two implementations of the same equations
+! agree to machine precision, not bit for bit, and agreement with MALI is a measured number,
+! gate by gate. On the front-maintenance path it selects MALI's two-stage dynamic bit, and
+! `test_the_init_time_removal_matches_MALIs_OWN_record_0` holds the removal set against MALI's
+! own record 0.
+
+glp_smoothing                = none
+dynamic_extent_smoothing     = none
+marine_extension_smoothing   = none
+lateral_front_smoothing      = none
+bmb_flotation_smoothing      = none
+front_maintenance_smoothing  = none

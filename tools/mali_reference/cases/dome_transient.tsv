@@ -1,0 +1,5 @@
+# The 2 km first-order dome run as a transient: for 50 years (51 records), and with the FCT
+# thickness advection, which no COMPASS case selects.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+dome_2000m_fo_smoke_test_longrun	landice/dome/2000m/fo_smoke_test	config_run_duration='0050-00-00_00:00:00'
+dome_2000m_fo_smoke_test_fct	landice/dome/2000m/fo_smoke_test	config_thickness_advection='fct'

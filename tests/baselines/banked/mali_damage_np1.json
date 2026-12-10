@@ -1,0 +1,159 @@
+{
+ "because": "MALI's damage step at one rank, where no cell reads a halo, held at the cells a 16-rank decomposition puts beside another rank's: it replaces test_damage_vs_mali's copy of MALI's upwind step (item 51, entry 27)",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cells": "<i8:(1624,):139276b073cac4449a165d244c655769",
+   "class.beside_grounded": "<i8:(12,):345b2a156ef9e06f0955454f0b5853e1",
+   "class.capped": "<i8:(3,):767e6529eca71d31fd91abe8db3f2efa",
+   "class.floating_zero": "<i8:(5,):f35d69e6dd39e5e76dabe5a35780372b",
+   "class.grown": "<i8:(12,):5e3ae7a21249d0f4082eb5d0b0db434b",
+   "class.halo_inflow": "<i8:(12,):6047df7d2d6f5c12881fef1f3d7f2b4b",
+   "class.healed": "<i8:(12,):ea07b1c8ccdef266c19e1523533d004a",
+   "class.kept_where_calved": "<i8:(12,):ae456908f7c47119883460b6e4d987cd",
+   "core": "<i8:(66,):635449176f034294e46f0d27e5181c86",
+   "grid.bedTopography": "<f8:(1624,):7a9f0373ca8910b2c12e0c616ada1576",
+   "grid.damageMax": "<f8:(1624,):eaafbc3af33ede5b3f1053f4830de790",
+   "mesh.angleEdge": "<f8:(5599,):86c70abb72cb0685fa420f6dfed5aeaa",
+   "mesh.areaCell": "<f8:(1624,):9eaa8db2dd6c5e41ab7ec836ea469ddb",
+   "mesh.cellsOnCell": "<i4:(1624, 7):39ac22275755da768e01b56dacd074aa",
+   "mesh.cellsOnEdge": "<i4:(5599, 2):802ce8d9b4b8232acfa5be00793531ea",
+   "mesh.cellsOnVertex": "<i4:(3997, 3):19a2591be437f6f5a70ea937aa44a197",
+   "mesh.dcEdge": "<f8:(5599,):267a4173f98f6c3189c551c0fac001c1",
+   "mesh.dvEdge": "<f8:(5599,):e83ad7173fd12eaa2d8f38459930f886",
+   "mesh.edgesOnCell": "<i4:(1624, 7):3e0aaf122851dac1b009b0dd2beb0d0c",
+   "mesh.indexToCellID": "<i4:(1624,):c952ccf4843ecbef0834f724da6b9841",
+   "mesh.layerThicknessFractions": "<f8:(5,):8710b29a37b7f7f2bea2fadc19ef17bc",
+   "mesh.nEdgesOnCell": "<i4:(1624,):e1ed1e1fc11979a191c59d783f24b3f9",
+   "mesh.xCell": "<f8:(1624,):7ec52c4824934fa5ab718ada289ce8d8",
+   "mesh.xEdge": "<f8:(5599,):0c4a5af55950bc04ec6ec23036d1e998",
+   "mesh.yCell": "<f8:(1624,):0ff6322f54a55a1a4fe99da072c2f8e5",
+   "mesh.yEdge": "<f8:(5599,):645401f9a72b2a2e01ea143c78132e51",
+   "mesh.zCell": "<f8:(1624,):9ac969833773b851f9bd17cef76dbf06",
+   "mesh.zEdge": "<f8:(5599,):2ca6f969ac04a2c00bd559aace201f3a",
+   "partition.cellProcID": "<i8:(1624,):cb4d158aa989c1386df2fac3e56177e0",
+   "start.cellMask": "<i4:(1624,):5c22c018b0aeec07145e132640ddf859",
+   "start.damage": "<f8:(1624,):10989f91131f207dd3853c53d2d664d9",
+   "start.stiffnessFactor": "<f8:(1624,):71c34ef856c99f983981187d47fedc21",
+   "start.thickness": "<f8:(1624,):7c9857779c8684b67b820a8a0afc5c09",
+   "start.uReconstructX": "<f8:(1624, 6):e79acd13ac639cef127ab91a96ad389f",
+   "start.uReconstructY": "<f8:(1624, 6):14730f8c1cc4cfadca91af04690a2469",
+   "step.basalMassBalApplied": "<f8:(1624,):138926d251d4985646b079aa0e9fb333",
+   "step.calvingThickness": "<f8:(1624,):72ef781870af45845b1c9d6a488574f7",
+   "step.cellMask": "<i4:(1624,):cd8b8840e075d64ad3b813b3fe814b23",
+   "step.damage": "<f8:(1624,):0fd6f8204e9faab4eced5e97c45a0fb4",
+   "step.deltat": "<f8:(1,):8f990558ee8d2a666c85d689ff7b7a41",
+   "step.floatingBasalMassBal": "<f8:(1624,):ac99031fccd12e9804536fa23d992c3c",
+   "step.layerNormalVelocity": "<f8:(5599, 5):9a99de6ee84344339c58a4502e974872",
+   "step.restoreThickness": "<f8:(1624,):9ac969833773b851f9bd17cef76dbf06",
+   "step.sfcMassBalApplied": "<f8:(1624,):58f5adb326d7d8b918f9532a1c0c528e",
+   "step.thickness": "<f8:(1624,):d41892ae9d4431fb8e5ba69c8269e74e"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "landice_grid.nc": 154097396,
+    "output/output_fullstep_2000.nc": 214158108,
+    "output/output_fullstep_2001.nc": 214158108
+   },
+   "git_version": {
+    "output/output_fullstep_2000.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output/output_fullstep_2001.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "harness": {
+    "output/output_fullstep_2000.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    },
+    "output/output_fullstep_2001.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    }
+   },
+   "lines": {
+    "albany_cells": [
+     "136607 elements of the triangular grid are stored on this processor",
+     "136471 elements of the triangular grid are stored on this processor",
+     "136558 elements of the triangular grid are stored on this processor"
+    ]
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "65431785ec915c9a3467b147bf577ab9c1fb2150f4e16ef64728ee1c641c3a4a",
+   "options": {
+    "config_calculate_damage": ".true.",
+    "config_damage_gl_setting": "'nye'",
+    "config_damage_preserve_threshold": "0.0",
+    "config_default_flowParamA": "3.1709792e-24",
+    "config_do_restart": ".false.",
+    "config_dynamic_thickness": "10.0",
+    "config_flowLawExponent": "3.0",
+    "config_ice_density": "910.0",
+    "config_ocean_density": "1028.0",
+    "config_preserve_damage": ".false.",
+    "config_sea_level": "0.0"
+   },
+   "partition": {
+    "graph.info.part.16": "2ee72b6ce7a77c97dbfd6d51b2c6779d540ca750672455ac7cdfbf0710db49e9"
+   },
+   "records": {
+    "start": [
+     "output/output_fullstep_2000.nc",
+     0
+    ],
+    "step": [
+     "output/output_fullstep_2001.nc",
+     0
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

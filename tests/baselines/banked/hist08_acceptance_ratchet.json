@@ -1,0 +1,31 @@
+{
+ "what": "The hist_08 two-year acceptance ratchet: the per-record max|H - H_MALI| the np=16 arm reads, banked so the row cannot pass on a regression the floor's band would admit. The floor (hist08_acceptance_floor.json) is two stacks' own agreement with MALI and bands the row at 2x (floor + spread), wider than this arm's readings; the ratchet asserts each record at or below `factor` times the value here. A value that moves up is a regression.",
+ "arm": "perf-2y/g2_np16t1_tracer/g2_np16t1_tracer_hist_trajectory.npz",
+ "commit": "c5c700d",
+ "boot": "f10ed38b-ef4b-4438-a740-10a2aa9e7c53",
+ "np": 16,
+ "shape": "served",
+ "factor": 2.0,
+ "days_mali": [
+  0.0,
+  365.0,
+  730.0
+ ],
+ "max_dH_m_per_record": [
+  0.0,
+  1.5e-07,
+  2.777e-07
+ ],
+ "reason": "MALI's mass-balance order, MALI's film-exhaustion arithmetic and the basal tracer at the step's bed temperature: r1 2.505e-06 -> 1.500e-07 m, r2 8.288e-06 -> 2.777e-07 m against the same-boot arm; the remaining 1e-7 m class sits on two or three cells at (-727,1538) and (317,2176) and is the floor",
+ "history": [
+  {
+   "arm": "g1_np16t1_order",
+   "commit": "2af3e36",
+   "max_dH_m_per_record": [
+    0.0,
+    2.504631311239791e-06,
+    8.287513480809139e-06
+   ]
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+# COMPASS's thermal and hydrology cases as COMPASS defines them: EISMINT2 (temperature and
+# enthalpy), the radial hydrology case, and enthalpy benchmark A.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+eismint2_decomposition_test	landice/eismint2/decomposition_test
+eismint2_enthalpy_decomposition_test	landice/eismint2/enthalpy_decomposition_test
+eismint2_restart_test	landice/eismint2/restart_test
+eismint2_enthalpy_restart_test	landice/eismint2/enthalpy_restart_test
+hydro_radial_decomposition_test	landice/hydro_radial/decomposition_test
+hydro_radial_restart_test	landice/hydro_radial/restart_test
+enthalpy_benchmark_A	landice/enthalpy_benchmark/A

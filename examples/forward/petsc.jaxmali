@@ -1,0 +1,13 @@
+! examples/forward/petsc.jaxmali: the forward example's linear-solver options.
+!
+! Copied into the case directory as `petsc.jaxmali`, which the FO solver reads beside
+! `namelist.landice` (`core.config.fo_petsc_options_from_template`).
+!
+! GMRES with left preconditioning, PETSc's default, tests the preconditioned residual. On this case
+! its relative test is met while the unpreconditioned residual is still large, and the 15-year
+! run's Newton solve stalls in its seventh year. With right preconditioning GMRES tests the true
+! residual, and the run converges (`tests/petsc/test_fo_convergence_probe.py`). The staged case
+! every hist_08 gate reads carries the same option
+! (`tests/benchmarks/test_production_config_coverage.py`).
+
+ksp_pc_side = right

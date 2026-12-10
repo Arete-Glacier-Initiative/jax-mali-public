@@ -1,0 +1,358 @@
+import math
+from typing import Any, NamedTuple
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jaxmali.mesh.mesh import Mesh
+from jaxmali.mesh.operators import cell_edges_values, cell_neighbors, divergence, edge_cells_values, edge_stencil_values, mesh_any, mesh_argmin, mesh_min, upwind_to_edge
+
+def advect_layers(mesh: Mesh, layer_thickness: jax.Array, layer_u_edge: jax.Array, tracers: jax.Array | None, dt: float):
+
+    def one_layer(h_l, u_l):
+        h_up = upwind_to_edge(mesh, h_l, u_l)
+        flux = u_l * h_up * mesh.dv_edge
+        return (h_l - dt * divergence(mesh, flux), flux)
+    h_new, flux = jax.vmap(one_layer)(layer_thickness, layer_u_edge)
+    if tracers is None:
+        return (h_new, None)
+
+    def one_tracer_layer(t_l, u_l, flux_l):
+        t_up = upwind_to_edge(mesh, t_l, u_l)
+        return divergence(mesh, flux_l * t_up)
+    div_ht = jax.vmap(lambda t_lay: jax.vmap(one_tracer_layer)(t_lay, layer_u_edge, flux))(tracers)
+    ht_new = layer_thickness[None, :, :] * tracers - dt * div_ht
+    safe = h_new[None, :, :] > 0.0
+    tracers_new = jnp.where(safe, ht_new / jnp.where(safe, h_new[None, :, :], 1.0), 0.0)
+    return (h_new, tracers_new)
+
+def _held(x: jax.Array) -> jax.Array:
+    return jnp.where(x == x, x, 0.0)
+
+class FCTGeometry(NamedTuple):
+    cell_edges: np.ndarray
+    cell_edge_sign: np.ndarray
+    cell_edge_dv: np.ndarray
+    cells_on_cell: np.ndarray
+    valid_slot: np.ndarray
+    stencil: np.ndarray
+    coef: np.ndarray
+    coef_3rd: np.ndarray
+
+def _migs(a: np.ndarray) -> np.ndarray:
+    a = a.copy()
+    n = a.shape[-1]
+    stack = a.shape[:-2]
+    idx = np.broadcast_to(np.arange(n), stack + (n,)).copy()
+    rows = np.indices(stack) if stack else ()
+
+    def at(i_row: np.ndarray, j: int) -> np.ndarray:
+        return a[*rows, np.take_along_axis(idx, i_row[..., None], -1)[..., 0], j]
+
+    def put(i_row: np.ndarray, j: int, v: np.ndarray) -> None:
+        a[*rows, np.take_along_axis(idx, i_row[..., None], -1)[..., 0], j] = v
+    c = np.zeros(stack + (n,))
+    for i in range(n):
+        c1 = np.zeros(stack)
+        for j in range(n):
+            c1 = np.maximum(c1, np.abs(a[..., i, j]))
+        c[..., i] = c1
+    for j in range(n - 1):
+        pi1 = np.zeros(stack)
+        k = np.full(stack, j)
+        for i in range(j, n):
+            ii = np.full(stack, i)
+            ir = np.take_along_axis(idx, ii[..., None], -1)[..., 0]
+            pi = np.abs(at(ii, j)) / c[*rows, ir]
+            take = pi > pi1
+            pi1 = np.where(take, pi, pi1)
+            k = np.where(take, i, k)
+        jj = np.full(stack, j)
+        tmp = np.take_along_axis(idx, jj[..., None], -1)[..., 0]
+        idx[*rows, j] = np.take_along_axis(idx, k[..., None], -1)[..., 0]
+        np.put_along_axis(idx, k[..., None], tmp[..., None], -1)
+        for i in range(j + 1, n):
+            ii = np.full(stack, i)
+            pj = at(ii, j) / at(jj, j)
+            put(ii, j, pj)
+            for kk in range(j + 1, n):
+                put(ii, kk, at(ii, kk) - pj * at(jj, kk))
+    b = np.zeros_like(a)
+    for i in range(n):
+        b[..., i, i] = 1.0
+
+    def bget(i_row: np.ndarray, k: int) -> np.ndarray:
+        return b[*rows, np.take_along_axis(idx, i_row[..., None], -1)[..., 0], k]
+    for i in range(n - 1):
+        ii = np.full(stack, i)
+        for j in range(i + 1, n):
+            jj = np.full(stack, j)
+            rj = np.take_along_axis(idx, jj[..., None], -1)[..., 0]
+            for k in range(n):
+                b[*rows, rj, k] = bget(jj, k) - at(jj, i) * bget(ii, k)
+    x = np.zeros_like(a)
+    last = np.full(stack, n - 1)
+    for i in range(n):
+        x[..., n - 1, i] = bget(last, i) / at(last, n - 1)
+        for j in range(n - 2, -1, -1):
+            jj = np.full(stack, j)
+            xj = bget(jj, i)
+            for k in range(j + 1, n):
+                xj = xj - at(jj, k) * x[..., k, i]
+            x[..., j, i] = xj / at(jj, j)
+    return x
+
+def fct_geometry(n_edges_on_cell: np.ndarray, edges_on_cell: np.ndarray, cells_on_cell: np.ndarray, cells_on_edge: np.ndarray, dc_edge: np.ndarray, dv_edge: np.ndarray, angle_edge: np.ndarray, index_to_cell_id: np.ndarray) -> FCTGeometry:
+    noc = np.asarray(n_edges_on_cell, np.int64)
+    eoc = np.asarray(edges_on_cell, np.int64)
+    coc = np.asarray(cells_on_cell, np.int64)
+    coe = np.asarray(cells_on_edge, np.int64)
+    dc = np.asarray(dc_edge, np.float64)
+    dv = np.asarray(dv_edge, np.float64)
+    gid = np.asarray(index_to_cell_id, np.int64)
+    n_cells, m = coc.shape
+    n_file_edges = coe.shape[0]
+    valid = np.arange(m)[None, :] < noc[:, None]
+    cells = np.arange(n_cells)
+    e_safe = np.where(valid, eoc, 0)
+    first = coe[e_safe, 0] == cells[:, None]
+    angle = np.where(first, angle_edge[e_safe], angle_edge[e_safe] - math.pi)
+    flat = angle[valid]
+    cos_v = np.zeros_like(angle)
+    sin_v = np.zeros_like(angle)
+    cos_v[valid] = np.fromiter(map(math.cos, flat.tolist()), float, flat.size)
+    sin_v[valid] = np.fromiter(map(math.sin, flat.tolist()), float, flat.size)
+    xp = np.where(valid, dc[e_safe] * cos_v, 0.0)
+    yp = np.where(valid, dc[e_safe] * sin_v, 0.0)
+    do_cell = ~np.any(valid & (coc < 0), axis=1)
+    amat = np.zeros((n_cells, m + 1, 6))
+    amat[:, 0, 0] = 1.0
+    amat[:, 1:, 0] = np.where(valid, 1.0, 0.0)
+    amat[:, 1:, 1] = xp
+    amat[:, 1:, 2] = yp
+    amat[:, 1:, 3] = xp * xp
+    amat[:, 1:, 4] = xp * yp
+    amat[:, 1:, 5] = yp * yp
+    atha = np.zeros((n_cells, 6, 6))
+    for k in range(m + 1):
+        atha = atha + amat[:, k, :, None] * amat[:, k, None, :]
+    inv = _migs(atha)
+    bmat = np.zeros((n_cells, 6, m + 1))
+    for k in range(6):
+        bmat = bmat + inv[:, :, k, None] * amat[:, None, :, k]
+    cos2t = cos_v * cos_v
+    sin2t = sin_v * sin_v
+    costsint = cos_v * sin_v
+    deriv = (2.0 * cos2t)[:, :, None] * bmat[:, None, 3, :] + (2.0 * costsint)[:, :, None] * bmat[:, None, 4, :] + (2.0 * sin2t)[:, :, None] * bmat[:, None, 5, :]
+    deriv = np.where((valid & do_cell[:, None])[:, :, None], deriv, 0.0)
+    d_side = np.zeros((n_file_edges, 2, m + 1))
+    slot_c, slot_s = np.nonzero(valid)
+    side = np.where(first[slot_c, slot_s], 0, 1)
+    d_side[eoc[slot_c, slot_s], side] = deriv[slot_c, slot_s]
+    interior = (coe[:, 0] >= 0) & (coe[:, 1] >= 0)
+    file_to_mesh = np.full(n_file_edges, -1, np.int64)
+    file_to_mesh[interior] = np.arange(int(interior.sum()))
+    n_edges = int(interior.sum())
+    c1, c2 = (coe[interior, 0], coe[interior, 1])
+    dmesh = d_side[interior]
+    cand = np.concatenate([c1[:, None], c2[:, None], coc[c1], coc[c2]], axis=1)
+    cand_valid = np.concatenate([np.ones((n_edges, 2), bool), valid[c1], valid[c2]], axis=1) & (cand >= 0)
+    key = np.where(cand_valid, gid[np.maximum(cand, 0)], np.iinfo(np.int64).max)
+    order = np.argsort(key, axis=1, kind='stable')
+    key_s = np.take_along_axis(key, order, 1)
+    cand_s = np.take_along_axis(cand, order, 1)
+    keep = (key_s != np.iinfo(np.int64).max) & np.concatenate([np.ones((n_edges, 1), bool), key_s[:, 1:] != key_s[:, :-1]], axis=1)
+    width = int(keep.sum(axis=1).max())
+    rank = np.cumsum(keep, axis=1) - 1
+    stencil = np.full((n_edges, width), n_cells, np.int64)
+    r_e, r_s = np.nonzero(keep)
+    stencil[r_e, rank[r_e, r_s]] = cand_s[r_e, r_s]
+    rows = np.arange(n_edges)
+
+    def pos(cell: np.ndarray) -> np.ndarray:
+        return np.argmax(stencil == cell[:, None], axis=1)
+    adv = np.zeros((n_edges, width))
+    adv3 = np.zeros((n_edges, width))
+    for cell_of, side_i, sign3 in ((c1, 0, 1.0), (c2, 1, -1.0)):
+        p = pos(cell_of)
+        adv[rows, p] = adv[rows, p] + dmesh[:, side_i, 0]
+        adv3[rows, p] = adv3[rows, p] + sign3 * dmesh[:, side_i, 0]
+        for s in range(m):
+            nb = coc[cell_of, s]
+            live = valid[cell_of, s] & (nb >= 0)
+            p = pos(np.where(live, nb, n_cells))
+            add = np.where(live, dmesh[:, side_i, s + 1], 0.0)
+            adv[rows, p] = np.where(live, adv[rows, p] + add, adv[rows, p])
+            adv3[rows, p] = np.where(live, adv3[rows, p] + sign3 * add, adv3[rows, p])
+    dce = dc[interior][:, None]
+    adv = -(dce * dce * adv / 12.0)
+    adv3 = -(dce * dce * adv3 / 12.0)
+    for cell_of in (c1, c2):
+        p = pos(cell_of)
+        adv[rows, p] = adv[rows, p] + 0.5
+    dve = dv[interior][:, None]
+    adv = np.where(stencil < n_cells, dve * adv, 0.0)
+    adv3 = np.where(stencil < n_cells, dve * adv3, 0.0)
+    mesh_edge = np.where(valid, file_to_mesh[e_safe], -1)
+    on_mesh = mesh_edge >= 0
+    sign = np.where(first, -1.0, 1.0)
+    return FCTGeometry(cell_edges=np.where(on_mesh, mesh_edge, n_edges).astype(np.int32), cell_edge_sign=np.where(on_mesh, sign, 0.0), cell_edge_dv=np.where(on_mesh, dv[e_safe], 0.0), cells_on_cell=np.where(valid & (coc >= 0), coc, n_cells).astype(np.int32), valid_slot=valid, stencil=stencil.astype(np.int32), coef=adv, coef_3rd=adv3)
+
+def fct_geometry_from_grid(grid_path: str) -> FCTGeometry:
+    import netCDF4
+    with netCDF4.Dataset(grid_path) as ds:
+
+        def idx(name: str) -> np.ndarray:
+            return ds[name][:].filled(0).astype(np.int64) - 1
+        return fct_geometry(ds['nEdgesOnCell'][:].filled(0), idx('edgesOnCell'), idx('cellsOnCell'), idx('cellsOnEdge'), np.asarray(ds['dcEdge'][:], np.float64), np.asarray(ds['dvEdge'][:], np.float64), np.asarray(ds['angleEdge'][:], np.float64), np.asarray(ds['indexToCellID'][:], np.int64))
+
+def fct_masks(mesh: Mesh, geom: FCTGeometry, dynamic: jax.Array, order: int) -> tuple:
+    dyn = jnp.asarray(dynamic, dtype=bool)
+    nb = cell_neighbors(geom.cells_on_cell, dyn, False)
+    boundary = jnp.any(jnp.asarray(geom.valid_slot) & ~nb, axis=1)
+    pair_b = edge_cells_values(mesh, boundary)
+    pair_d = edge_cells_values(mesh, dyn)
+    high = ~(pair_b[:, 0] | pair_b[:, 1])
+    if order == 2:
+        high = jnp.zeros_like(high)
+    second = pair_d[:, 0] & pair_d[:, 1]
+    return (high.astype(jnp.float64), second.astype(jnp.float64))
+
+def _fct_layer(mesh: Mesh, geom: FCTGeometry, tracer: jax.Array, thickness: jax.Array, flux: jax.Array, dt: Any, high: jax.Array, second: jax.Array, coef_3rd_order: float, pad: float=0.0) -> tuple:
+    eps = 1e-10
+    sign = jnp.asarray(geom.cell_edge_sign)
+    n_slots = sign.shape[1]
+    area = mesh.area_cell
+    dv = mesh.dv_edge
+    flux_c = cell_edges_values(geom.cell_edges, flux, 0.0)
+    sf = (dt / jax.lax.optimization_barrier(area))[:, None] * jnp.asarray(geom.cell_edge_dv) * sign
+    h_prov = thickness
+    for j in range(n_slots):
+        h_prov = h_prov + _held(sf[:, j] * flux_c[:, j])
+    pos = h_prov > eps
+    h_inv = jnp.where(pos, 1.0 / jnp.where(pos, h_prov, 1.0), 0.0)
+    nbr = cell_neighbors(geom.cells_on_cell, tracer, pad)
+    valid = jnp.asarray(geom.valid_slot)
+    t_max = tracer
+    t_min = tracer
+    for j in range(n_slots):
+        t_max = jnp.where(valid[:, j], jnp.maximum(t_max, nbr[:, j]), t_max)
+        t_min = jnp.where(valid[:, j], jnp.minimum(t_min, nbr[:, j]), t_min)
+    sten = edge_stencil_values(geom.stencil, tracer, 0.0)
+    coef = jnp.asarray(geom.coef)
+    coef3 = jnp.asarray(geom.coef_3rd) * coef_3rd_order
+    wgt = flux * high
+    sgn = jnp.where(jnp.signbit(flux), -1.0, 1.0)
+    flx = jnp.zeros_like(flux)
+    for i in range(coef.shape[1]):
+        flx = flx + _held(sten[:, i] * wgt * (coef[:, i] + coef3[:, i] * sgn))
+    pair = edge_cells_values(mesh, tracer)
+    t1, t2 = (pair[:, 0], pair[:, 1])
+    weight = second * (1.0 - high) * (dv * 0.5) * flux
+    low = _held(dv * (_held(jnp.maximum(0.0, flux) * t1) + _held(jnp.minimum(0.0, flux) * t2)))
+    ho = flx + _held(weight * (t1 + t2))
+    ho = ho - _held(low * (high + second * (1.0 - high)))
+    inv_a = 1.0 / area
+    low_c = cell_edges_values(geom.cell_edges, low, 0.0)
+    ho_c = cell_edges_values(geom.cell_edges, ho, 0.0)
+    sf1 = sign * inv_a[:, None]
+    work = jnp.zeros_like(tracer)
+    f_out = jnp.zeros_like(tracer)
+    f_in = jnp.zeros_like(tracer)
+    for j in range(n_slots):
+        work = work + _held(sf1[:, j] * low_c[:, j])
+        q = sf1[:, j] * ho_c[:, j]
+        f_out = f_out + jnp.minimum(0.0, q)
+        f_in = f_in + jnp.maximum(0.0, q)
+    th = _held(tracer * thickness)
+    upwind = (th + _held(dt * work)) * h_inv
+    t_min_new = upwind + _held(_held(dt * f_out) * h_inv)
+    t_max_new = upwind + _held(_held(dt * f_in) * h_inv)
+    f_in = jnp.minimum(1.0, jnp.maximum(0.0, (t_max - upwind) / (t_max_new - upwind + eps)))
+    f_out = jnp.minimum(1.0, jnp.maximum(0.0, (upwind - t_min) / (upwind - t_min_new + eps)))
+    fo, fi = (edge_cells_values(mesh, f_out), edge_cells_values(mesh, f_in))
+    ho = _held(jnp.maximum(0.0, ho) * jnp.minimum(fo[:, 0], fi[:, 1])) + _held(jnp.minimum(0.0, ho) * jnp.minimum(fi[:, 0], fo[:, 1]))
+    ho_c = cell_edges_values(geom.cell_edges, ho, 0.0)
+    sf2 = inv_a[:, None] * sign
+    for j in range(n_slots):
+        work = work + _held(sf2[:, j] * ho_c[:, j])
+    tracer_new = (th + _held(dt * work)) * h_inv
+    ok = dv > 0.0
+    edge_flux = jnp.where(ok, (low + ho) / jax.lax.optimization_barrier(jnp.where(ok, dv, 1.0)), 0.0)
+    return (tracer_new, work, edge_flux)
+
+def fct_advect(mesh: Mesh, geom: FCTGeometry, tracer: jax.Array, thickness: jax.Array, flux: jax.Array, dt: Any, *, high: jax.Array, second: jax.Array, coef_3rd_order: float, pad: float=0.0) -> tuple:
+    return jax.vmap(lambda t, h, f: _fct_layer(mesh, geom, t, h, f, dt, high, second, coef_3rd_order, pad))(tracer, thickness, flux)
+
+def fct_thickness(mesh: Mesh, geom: FCTGeometry, layers: jax.Array, layer_velocity: jax.Array, dt: Any, *, high: jax.Array, second: jax.Array, coef_3rd_order: float) -> tuple:
+    ones = layers * 0.0 + 1.0
+    _, tend, edge_flux = fct_advect(mesh, geom, layers, ones, layer_velocity, dt, high=high, second=second, coef_3rd_order=coef_3rd_order)
+    return (layers + _held(tend * dt), edge_flux)
+
+class FCTScheme(NamedTuple):
+    geometry: FCTGeometry
+    dynamic_fn: Any
+    order: int
+    coef_3rd_order: float
+
+def fct_scheme_from_config(config: Any, geometry: FCTGeometry, dynamic_fn: Any) -> FCTScheme:
+    order = int(config.horiz_tracer_adv_order)
+    coef = float(config.advection_coef_3rd_order) if order == 3 else 0.0
+    return FCTScheme(geometry=geometry, dynamic_fn=dynamic_fn, order=order, coef_3rd_order=coef)
+
+def fct_layer_step(mesh: Mesh, scheme: FCTScheme, state: Any, layers: jax.Array, u_layers: jax.Array, dt: Any) -> tuple:
+    held = getattr(state, 'mask_thickness', None)
+    at = state if held is None else state.with_(H=held)
+    high, second = fct_masks(mesh, scheme.geometry, scheme.dynamic_fn(at), scheme.order)
+    new, flux = fct_thickness(mesh, scheme.geometry, layers, u_layers, dt, high=high, second=second, coef_3rd_order=scheme.coef_3rd_order)
+    return (new, flux, (high, second))
+
+def column_sum(layers: jax.Array) -> jax.Array:
+    total = jnp.zeros_like(layers[0])
+    for k in range(layers.shape[0]):
+        total = total + layers[k]
+    return total
+
+def ssp_combine(weight: float, h_prev: jax.Array, h_stage: jax.Array, layer_fractions: Any, t_prev: 'jax.Array | None'=None, t_stage: 'jax.Array | None'=None) -> tuple:
+    frac = jnp.asarray(layer_fractions)[:, None]
+    lay_prev = h_prev[None, :] * frac
+    lay_stage = h_stage[None, :] * frac
+    w, v = (weight, 1.0 - weight)
+    lay = _held(w * lay_prev) + _held(v * lay_stage)
+    h = column_sum(lay)
+    if t_prev is None:
+        return (h, None)
+    pos = lay > 0.0
+    num = _held(_held(w * t_prev) * lay_prev) + _held(_held(v * t_stage) * lay_stage)
+    return (h, jnp.where(pos, num / jnp.where(pos, lay, 1.0), t_stage))
+
+def vertical_remap(layer_thickness: jax.Array, tracers: jax.Array | None, *, layer_fractions: jax.Array):
+    frac = jnp.asarray(layer_fractions)
+    si_out = jnp.concatenate([jnp.zeros(1), jnp.cumsum(frac)])
+    h = jnp.sum(layer_thickness, axis=0)
+    safe_h = jnp.where(h > 0.0, h, 1.0)
+    si_in = jnp.concatenate([jnp.zeros((1, h.shape[0])), jnp.cumsum(layer_thickness / safe_h, axis=0)])
+    si_in = si_in.at[-1].set(1.0)
+    h_new = frac[:, None] * h[None, :]
+    if tracers is None:
+        return (jnp.where(h[None, :] > 0.0, h_new, layer_thickness), None)
+    zhi = jnp.minimum(si_in[1:, None, :], si_out[None, 1:, None])
+    zlo = jnp.maximum(si_in[:-1, None, :], si_out[None, :-1, None])
+    overlap = jnp.maximum(zhi - zlo, 0.0) * h[None, None, :]
+    ht_sum = jnp.einsum('tkc,koc->toc', tracers, overlap)
+    keep = h[None, None, :] > 0.0
+    tracers_new = ht_sum / jnp.where(keep, h_new[None, :, :], 1.0)
+    return (jnp.where(h[None, :] > 0.0, h_new, layer_thickness), jnp.where(keep, tracers_new, tracers))
+
+def advective_cfl_max_dt(mesh: Mesh, u_edge: jax.Array) -> jax.Array:
+    speed = jnp.abs(u_edge)
+    ok = speed > 0.0
+    denom = jnp.where(ok, jnp.maximum(speed, 1e-300), 1.0)
+    per_edge = jnp.where(ok, 0.5 * mesh.dc_edge / denom, jnp.inf)
+    return mesh_min(per_edge)
+
+def advective_cfl_limiting_edge(mesh: Mesh, u_edge: jax.Array) -> jax.Array:
+    speed = jnp.abs(u_edge)
+    ok = speed > 0.0
+    dc = jnp.broadcast_to(mesh.dc_edge, u_edge.shape)
+    per = jnp.where(ok, 0.5 * dc / jnp.where(ok, jnp.maximum(speed, 1e-300), 1.0), jnp.inf)
+    return jnp.where(mesh_any(ok), mesh_argmin(per), -1).astype(jnp.int32)

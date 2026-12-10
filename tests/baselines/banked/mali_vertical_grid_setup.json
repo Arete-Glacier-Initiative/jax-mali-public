@@ -1,0 +1,156 @@
+{
+ "because": null,
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cold.layerCenterSigma": "<f8:(10,):3dc6511dffd83df84ce94e44714d7985",
+   "cold.layerInterfaceFractions": "<f8:(11,):1766a23734959f2a8d49a6f3a7129a85",
+   "cold.layerInterfaceSigma": "<f8:(11,):53a9d829d3d02a20147fd125b32efda5",
+   "cold.layerThicknessFractions": "<f8:(10,):0bf5ed63863a99ee2fff8fd6cd5a0f4a",
+   "grid.layerThicknessFractions": "<f8:(10,):89891ae1746bbadbfff186393774535b",
+   "refused.layerThicknessFractions": "<f8:(10,):5dcf59dbcc18cb39bf7fa2b2618f1078",
+   "restart.layerCenterSigma": "<f8:(10,):469aadb1de5e3dc29b1eff01f52ee0da",
+   "restart.layerInterfaceFractions": "<f8:(11,):beb6766871303ba71bdbc18ec1792755",
+   "restart.layerInterfaceSigma": "<f8:(11,):393b42bfc25d888f0c0bbffc40ccb154",
+   "restart.layerThicknessFractions": "<f8:(10,):89891ae1746bbadbfff186393774535b",
+   "restart_read.layerThicknessFractions": "<f8:(10,):89891ae1746bbadbfff186393774535b"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "../vg_refuse/landice_grid.nc": 1256656,
+    "../vg_restart/output.nc": 1698232,
+    "../vg_restart/rst.0002.nc": 1885664,
+    "landice_grid.nc": 1256656,
+    "output.nc": 2272512
+   },
+   "git_version": {
+    "../vg_restart/output.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "../vg_restart/rst.0002.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "harness": {
+    "../vg_restart/output.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    },
+    "../vg_restart/rst.0002.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    },
+    "output.nc": {
+     "albany_commit": "94618f897",
+     "build": "fab1754df3",
+     "build_mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+     "mali_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+     "pins": {
+      "ALBANY": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "APT_SNAPSHOT": "20260407T073000Z",
+      "COMPASS": "0e2066c6142d1cf1dfd1a70f387fd13a4e3f4cfa",
+      "COMPASS_ORG": "MPAS-Dev",
+      "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+      "GCC_SERIAL_FILE": "94618f89779a940d7c5cabf251c288dda88ecd82",
+      "MALI": "fab1754df3178bc8a1439b3ba65e0a268060152e",
+      "MALI_GCC_SERIAL_FILE": "ef0b4738ec11bb7be42bc12a317709045d4cbc20",
+      "MALI_ORG": "MALI-Dev",
+      "MINIFORGE": "26.1.1-3",
+      "MINIFORGE_SHA256_AARCH64": "83280e4ee71a5bd547d6b318f96e9ababe1054911ff6cc2b8801ce5493fe67e5",
+      "MINIFORGE_SHA256_X86_64": "b25b828b702df4dd2a6d24d4eb56cfa912471dd8e3342cde2c3d86fe3dc2d870",
+      "PLATFORM": "linux/amd64",
+      "SCORPIO": "6d4f2f3d4a0cc86dc166bf2031bb940b971b362a",
+      "TRILINOS": "b3fa71fbda4e063bd2fd937d3eb17d32b05afc1c",
+      "UBUNTU_IMAGE": "docker.io/library/ubuntu@sha256:84e77dee7d1bc93fb029a45e3c6cb9d8aa4831ccfcc7103d36e876938d28895b"
+     },
+     "recipe": "albany"
+    }
+   },
+   "lines": {
+    "refused": [
+     "config_do_restart = .false.",
+     "ERROR: The sum of layerThicknessFractions is different from 1.0 by more than 0.001.",
+     "ERROR: An error has occurred in landice_init_block.",
+     "CRITICAL ERROR: An error has occurred in li_core_init. Aborting...",
+     "MALI_EXIT_CODE=240"
+    ],
+    "restart": [
+     "config_do_restart = .true."
+    ]
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "29ede9b2e2c005c7e56f0b96adf22c251afa4bd1e124588f2dc61166034b2987",
+   "options": {
+    "config_do_restart": ".false.",
+    "config_run_duration": "'0001-00-00_00:00:00'",
+    "config_start_time": "'0001-01-01_00:00:00'"
+   },
+   "records": {
+    "cold": [
+     "output.nc",
+     0
+    ],
+    "refused": [
+     "../vg_refuse/landice_grid.nc",
+     0
+    ],
+    "restart": [
+     "../vg_restart/output.nc",
+     0
+    ],
+    "restart_read": [
+     "../vg_restart/rst.0002.nc",
+     0
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

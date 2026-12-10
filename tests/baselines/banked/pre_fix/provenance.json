@@ -1,0 +1,20 @@
+{
+ "because": "the pre-fix arms' provenance, read once from the repository's history, so the rows that compare a pre-fix walk with its fix need no history: src_tree is `git rev-parse <commit>:src`, contains is `git merge-base --is-ancestor <ancestor> <commit>` (0), and defines is whether `git show <commit>:<path>` names the symbol",
+ "src_tree": {
+  "0dd46e9b": "bf5f18315d7c055c0d434c344dd0e5deb87a76dd",
+  "90a9ee75": "bf5f18315d7c055c0d434c344dd0e5deb87a76dd",
+  "467484fe": "2ac4ee791d5304dff5b704258f80c262bea1a996",
+  "7843272d": "2ac4ee791d5304dff5b704258f80c262bea1a996",
+  "aed35a2c": "2d35c1ac0167975772c895e21772977f82b43b27",
+  "edabcaa5": "2d35c1ac0167975772c895e21772977f82b43b27",
+  "f6379764": "a4de142b5e24fb3f0cc53459958498b8af134321",
+  "8e7db457": "a4de142b5e24fb3f0cc53459958498b8af134321"
+ },
+ "contains": {
+  "c59cbf37": ["90a9ee75"]
+ },
+ "defines": {
+  "0dd46e9b": {"src/jaxmali/solver/fo/head.py": {"_held_dirichlet": false}},
+  "c59cbf37": {"src/jaxmali/solver/fo/head.py": {"_held_dirichlet": true}}
+ }
+}

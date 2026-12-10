@@ -1,0 +1,195 @@
+import jax
+import jax.numpy as jnp
+from jaxmali.core.state import forcing_at
+from jaxmali.mesh import operators
+_LATENT_HEAT_ICE = 335000.0
+_CP_SEAWATER = 3974.0
+_DTFREEZE_DZ = -0.000753
+from jaxmali.core.constants import SECONDS_PER_YEAR as _SCYR
+_MISMIP_OMEGA = 0.2
+_MISMIP_H0 = 75.0
+_MISMIP_Z0 = -100.0
+
+def bmb_flotation_width_from_config(config) -> 'float | None':
+    mode = config.bmb_flotation_smoothing
+    if mode == 'none':
+        return None
+    if mode == 'inherit':
+        return float(config.dynamic_thickness)
+    raise NotImplementedError(f"bmb_flotation_smoothing = {mode!r} is not a supported mode ('none' or 'inherit') — no silent defaults")
+
+def mismip_basal_melt(thickness: jax.Array, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float) -> jax.Array:
+    bed = jnp.asarray(bed_topography)
+    lower = jnp.maximum(bed, sea_level - thickness * (rho_ice / rho_ocean))
+    floating = (thickness > 0.0) & (lower > bed)
+    ice_free_ocean = (thickness <= 0.0) & (bed < sea_level)
+    h_cavity = lower - bed
+    z_draft = lower - sea_level
+    melt = -_MISMIP_OMEGA * jnp.tanh(h_cavity / _MISMIP_H0) * jnp.maximum(_MISMIP_Z0 - z_draft, 0.0)
+    active = (floating | ice_free_ocean).astype(melt.dtype)
+    return melt * active
+
+def connected_ocean_mask(mesh, thickness, bed_topography, *, rho_ice, rho_ocean, sea_level):
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    lower = jnp.maximum(bed, sea_level - h * (rho_ice / rho_ocean))
+    floating = (h > 0.0) & (lower > bed)
+    seed = (h <= 0.0) & (bed < sea_level)
+    return operators.flood_fill(mesh, seed, floating)
+
+def mismip_bmb_provider(mesh, bed_topography, *, rho_ice, rho_ocean, sea_level, smooth_flotation_width: float | None=None, config=None):
+    if smooth_flotation_width is None and config is not None:
+        smooth_flotation_width = bmb_flotation_width_from_config(config)
+    _hops = None
+    if smooth_flotation_width is not None:
+        from jaxmali.mesh.operators import flood_fill_hop_bound
+        _hops = flood_fill_hop_bound(mesh)
+
+    def bmb(t, state):
+        melt = mismip_basal_melt(state.H, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+        if smooth_flotation_width is None:
+            conn = connected_ocean_mask(mesh, state.H, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level).astype(melt.dtype)
+        else:
+            from jaxmali.mesh.operators import flood_fill_fraction
+            from jaxmali.parameterizations.extent import floating_fraction
+            h = jnp.asarray(state.H)
+            bed = jnp.asarray(bed_topography)
+            seed = (h <= 0.0) & (bed < sea_level)
+            frac = floating_fraction(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, width=smooth_flotation_width)
+            conn = flood_fill_fraction(mesh, seed, frac, hops=_hops).astype(melt.dtype)
+        return melt * conn
+    return bmb
+
+def _ismip6_tf_draft_and_weight(h, bed, *, mesh, tf_3d, z_ocean, rho_ice: float, rho_ocean: float, sea_level: float, smooth_flotation_width: float | None=None):
+    tf = jnp.asarray(tf_3d)
+    z = jnp.asarray(z_ocean)
+    n_layers = z.shape[0]
+    lower = jnp.maximum(bed, sea_level - h * (rho_ice / rho_ocean))
+    floating = (h > 0.0) & (lower > bed)
+    conn = connected_ocean_mask(mesh, h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    if smooth_flotation_width is None:
+        active = floating & conn
+    else:
+        from jaxmali.mesh.operators import flood_fill_fraction, flood_fill_hop_bound
+        from jaxmali.parameterizations.extent import floating_fraction
+        frac = floating_fraction(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, width=smooth_flotation_width)
+        seed = (h <= 0.0) & (bed < sea_level)
+        conn_frac = flood_fill_fraction(mesh, seed, frac, hops=flood_fill_hop_bound(mesh))
+        active = frac * conn_frac
+    ksup = jnp.sum(z[:, None] >= lower[None, :], axis=0)
+    i_sup = jnp.clip(ksup - 1, 0, n_layers - 1)
+    i_inf = jnp.clip(ksup, 0, n_layers - 1)
+    tf_sup = jnp.take_along_axis(tf, i_sup[None, :], axis=0, mode='promise_in_bounds')[0]
+    tf_inf = jnp.take_along_axis(tf, i_inf[None, :], axis=0, mode='promise_in_bounds')[0]
+    z_sup = z[i_sup]
+    z_inf = z[i_inf]
+    denom = z_sup - z_inf
+    linear = ((z_sup - lower) * tf_inf + (lower - z_inf) * tf_sup) / jnp.where(denom != 0.0, denom, 1.0)
+    deep_corr = tf_sup - (z_sup - lower) * _DTFREEZE_DZ
+    tf_draft = jnp.where(ksup == 0, tf[0], jnp.where(ksup == n_layers, tf[n_layers - 1] - (z[n_layers - 1] - lower) * _DTFREEZE_DZ, jnp.where(z_inf < bed, deep_corr, linear)))
+    if smooth_flotation_width is None:
+        a = active.astype(tf_draft.dtype)
+        tf_draft = tf_draft * a
+    else:
+        a = active
+    return (tf_draft, a, active)
+
+def _ismip6_basin_mean_table(mesh, tf_draft, a, basin, n_basins: int):
+    w = mesh.area_cell * a
+    sum_tf = operators.mesh_segment_sum(w * tf_draft, basin, n_basins)
+    sum_a = operators.mesh_segment_sum(w, basin, n_basins)
+    return jnp.where(sum_a > 0.0, sum_tf / jnp.maximum(sum_a, 1e-30), 0.0)
+
+def ismip6_tf_at_draft(thickness, bed_topography, *, mesh, tf_3d, z_ocean, basin, n_basins: int, rho_ice: float, rho_ocean: float, sea_level: float, smooth_flotation_width: float | None=None):
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    basin = jnp.asarray(basin)
+    tf_draft, a, active = _ismip6_tf_draft_and_weight(h, bed, mesh=mesh, tf_3d=tf_3d, z_ocean=z_ocean, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, smooth_flotation_width=smooth_flotation_width)
+    return (tf_draft, _ismip6_basin_mean_table(mesh, tf_draft, a, basin, n_basins), active)
+
+def ismip6_floating_basal_mass_bal(thickness, bed_topography, *, mesh, tf_3d, z_ocean, basin, delta_t, gamma0, offset, n_basins: int, rho_ice: float, rho_ocean: float, sea_level: float, smooth_flotation_width: float | None=None):
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    basin = jnp.asarray(basin)
+    tf_draft, a_w, active = _ismip6_tf_draft_and_weight(h, bed, mesh=mesh, tf_3d=tf_3d, z_ocean=z_ocean, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, smooth_flotation_width=smooth_flotation_width)
+
+    def _basin_mean_at_cells(m, tf_draft_, a_, basin_):
+        return _ismip6_basin_mean_table(m, tf_draft_, a_, basin_, n_basins)[basin_]
+    mean_at_cells = operators.mesh_wide('basin_mean', _basin_mean_at_cells, mesh, tf_draft, a_w, basin, shape=tf_draft.shape, dtype=tf_draft.dtype)
+    cste = (rho_ocean * _CP_SEAWATER / (rho_ice * _LATENT_HEAT_ICE)) ** 2
+    coef = gamma0 * cste / _SCYR * rho_ice
+    flux = -1.0 * coef * (tf_draft + delta_t) * jnp.abs(mean_at_cells + delta_t) + offset
+    a = active.astype(flux.dtype) if active.dtype == bool else active
+    return flux * a
+
+def ismip6_basal_melt(thickness, bed_topography, *, mesh, tf_3d, z_ocean, basin, delta_t, gamma0, offset, n_basins: int, rho_ice: float, rho_ocean: float, sea_level: float, smooth_flotation_width: float | None=None):
+    flux = ismip6_floating_basal_mass_bal(thickness, bed_topography, mesh=mesh, tf_3d=tf_3d, z_ocean=z_ocean, basin=basin, delta_t=delta_t, gamma0=gamma0, offset=offset, n_basins=n_basins, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, smooth_flotation_width=smooth_flotation_width)
+    return flux / rho_ice * _SCYR
+
+def ismip6_bmb_provider(mesh, bed_topography, *, tf_3d, z_ocean, basin, delta_t, gamma0, offset, n_basins: int, rho_ice: float, rho_ocean: float, sea_level: float, smooth_flotation_width: float | None=None, config=None):
+    if smooth_flotation_width is None and config is not None:
+        smooth_flotation_width = bmb_flotation_width_from_config(config)
+
+    def bmb(t, state):
+        return ismip6_basal_melt(state.H, bed_topography, mesh=mesh, tf_3d=forcing_at(state, tf_3d, t) if hasattr(tf_3d, 'clock_slot') else tf_3d, z_ocean=z_ocean, basin=basin, delta_t=delta_t, gamma0=gamma0, offset=offset, n_basins=n_basins, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, smooth_flotation_width=smooth_flotation_width)
+    return bmb
+OCEAN_FREEZING_TEMP_DEPTH_DEPENDENCE = -0.000753
+_RUNOFF_DENSITY, _SEC_PER_DAY = (1000.0, 86400.0)
+
+def _materialised(x: jax.Array) -> jax.Array:
+    return jnp.where(x == x, x, 0.0)
+
+def ismip6_tf_at_seafloor(tf_3d: jax.Array, z_ocean: jax.Array, bed: jax.Array, delta_t: jax.Array) -> jax.Array:
+    tf = jnp.asarray(tf_3d)
+    z = jnp.asarray(z_ocean)
+    b = jnp.asarray(bed)
+    n = z.shape[0]
+    above = z[:, None] >= b[None, :]
+    lead = jnp.sum(jnp.cumprod(above.astype(jnp.int32), axis=0), axis=0)
+    kk = jnp.minimum(lead, n - 1)
+    col = jnp.arange(b.shape[0])
+    at_last = kk == n - 1
+    k_use = jnp.where(at_last, kk, jnp.maximum(kk - 1, 0))
+    corrected = tf[k_use, col] - _materialised((z[k_use] - b) * OCEAN_FREEZING_TEMP_DEPTH_DEPENDENCE)
+    tf2 = jnp.where(kk == 0, tf[0, col], corrected)
+    return jnp.where(b < 0.0, tf2, 0.0) + jnp.asarray(delta_t)
+
+def ismip6_face_melt_speed(bed: jax.Array, runoff: jax.Array, tf: jax.Array, *, sea_level: float, coefficient: float, alpha: float, intercept: float, beta: float, add_tf: float) -> jax.Array:
+    b = jnp.asarray(bed)
+    depth = jnp.where(b < 0.0, sea_level - b, 0.0)
+    r = jnp.asarray(runoff, jnp.float64)
+    q = _materialised(r / jax.lax.optimization_barrier(jnp.full_like(r, _RUNOFF_DENSITY)))
+    q = _materialised(q * _SEC_PER_DAY)
+    q_pos = q > 0.0
+    q_alpha = jnp.where(q_pos, jnp.power(jnp.where(q_pos, q, 1.0), alpha), 0.0)
+    head = _materialised(_materialised(coefficient * depth) * q_alpha) + intercept
+    tf_pos = jnp.maximum(0.0, jnp.asarray(tf) + add_tf)
+    warm = tf_pos > 0.0
+    tf_beta = jnp.where(warm, jnp.power(jnp.where(warm, tf_pos, 1.0), beta), 0.0)
+    flux = _materialised(head * tf_beta)
+    return flux / jax.lax.optimization_barrier(jnp.full_like(flux, _SEC_PER_DAY))
+
+def bmb_fn_from_config(mesh, config, *, bed_topography, bmb_data=None, bmb_file=None):
+    law = config.basal_mass_bal_float
+    rho = dict(rho_ice=config.rho_ice, rho_ocean=config.rho_ocean, sea_level=config.sea_level)
+    if law == 'none':
+        return None
+    if law == 'mismip':
+        return mismip_bmb_provider(mesh, bed_topography, config=config, **rho)
+    if law == 'file':
+        if bmb_file is None:
+            raise NotImplementedError("config_basal_mass_bal_float = 'file': supply bmb_file (the floatingBasalMassBal provider) — composing without it would silently run no sub-shelf melt")
+        if config.bmb_flotation_smoothing != 'none':
+            raise NotImplementedError(f"config_basal_mass_bal_float = 'file' with bmb_flotation_smoothing = {config.bmb_flotation_smoothing!r}: MALI applies the file on its boolean floating mask; a smooth gating of a prescribed field is not derived")
+        from jaxmali.parameterizations.extent import floating_cells
+        bed = jnp.asarray(bed_topography)
+
+        def bmb(t, state):
+            fl = floating_cells(state.H, bed, **rho)
+            return jnp.where(fl, forcing_at(state, bmb_file, t), 0.0)
+        return bmb
+    if law == 'ismip6':
+        if bmb_data is None:
+            raise NotImplementedError("config_basal_mass_bal_float = 'ismip6': supply bmb_data (the ocean-forcing kwargs of ismip6_bmb_provider) — composing without it would silently run no sub-shelf melt")
+        return ismip6_bmb_provider(mesh, bed_topography, config=config, **rho, **bmb_data)
+    raise NotImplementedError(f'config_basal_mass_bal_float = {law!r} is not served')

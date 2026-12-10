@@ -1,0 +1,283 @@
+{
+ "what": "The acceptance noise floor of hist_08 over two years under expAE05's annual ocean thermal forcing and SMB (hist_08_2y_ae05): the forward held to its own bar under a time-dependent forcing. Formed as hist08_acceptance_floor.json's: the agreement with MALI of two independent solver stacks over the same composed model, per record and per quantity, 2 years at np=16, thermal on: FO/PETSc (pairfo) and Albany (pairsvc, declaring velocity_cap_rule = none, as its library carries no limit_fast_ice), against MALI's own run of the case (its output_state_2000.nc, 3 annual records, and globalStats.nc). The quantities, the integrator and the band are hist08_acceptance_floor.json's (tests/benchmarks/test_adaptive_dt.py's _measure_arm, _gate_integrals, _paper_integrals; the band _FLOOR_FACTOR x (the worse arm + pair_spread)), and test_the_acceptance_floor_is_the_pairs_own_measurement[hist_08_2y_ae05] recomputes every number here from the arms.",
+ "arms": {
+  "pairfo": {
+   "commit": "07c4ffbb",
+   "artifact": "perf-2y/s313h1_pairfo/s313h1_pairfo_hist_trajectory.npz"
+  },
+  "pairsvc": {
+   "commit": "17b6e86b",
+   "artifact": "perf-2y/s313h1_pairsvc3/s313h1_pairsvc3_hist_trajectory.npz"
+  }
+ },
+ "mali": "reference/production/hist_08_2y_ae05/output: output_state_2000.nc (3 annual records) + globalStats.nc (perf-2y/s312_h08ae2_mali)",
+ "constants": {
+  "rho_i": 910.0,
+  "rho_sw": 1028.0,
+  "ocean_area_m2": 362000000000000.0,
+  "sea_level": 0.0
+ },
+ "records": [
+  {
+   "record": 0,
+   "max_dH_m": {
+    "pairfo": 0.0,
+    "pairsvc": 0.0
+   },
+   "globalstats_rel": {
+    "totalIceVolume": {
+     "pairfo": 3.064326816082537e-16,
+     "pairsvc": 3.064326816082537e-16
+    },
+    "volumeAboveFloatation": {
+     "pairfo": 8.928165150299347e-16,
+     "pairsvc": 8.928165150299347e-16
+    },
+    "groundedIceVolume": {
+     "pairfo": 4.724754439044758e-16,
+     "pairsvc": 4.724754439044758e-16
+    },
+    "groundedIceArea": {
+     "pairfo": 1.6499548031513578e-16,
+     "pairsvc": 1.6499548031513578e-16
+    }
+   },
+   "change_from_record0": {
+    "vol": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "vaf": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "vol_grd": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "vol_flt": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_grd": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_flt": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_tot": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    }
+   },
+   "basal_temperature": {
+    "max_dTb_K": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "n_dTb_switch": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    }
+   },
+   "pair_spread": {
+    "max_dH_m": 0.0,
+    "globalstats_rel": {
+     "totalIceVolume": 0.0,
+     "volumeAboveFloatation": 0.0,
+     "groundedIceVolume": 0.0,
+     "groundedIceArea": 0.0
+    },
+    "change_from_record0": {
+     "vol": 0.0,
+     "vaf": 0.0,
+     "vol_grd": 0.0,
+     "vol_flt": 0.0,
+     "area_grd": 0.0,
+     "area_flt": 0.0,
+     "area_tot": 0.0
+    },
+    "basal_temperature": {
+     "max_dTb_K": 0.0,
+     "n_dTb_switch": 0.0
+    }
+   }
+  },
+  {
+   "record": 1,
+   "max_dH_m": {
+    "pairfo": 2.0185674998174363e-06,
+    "pairsvc": 2.2737367544323206e-12
+   },
+   "globalstats_rel": {
+    "totalIceVolume": {
+     "pairfo": 7.814238544632369e-15,
+     "pairsvc": 6.128814544809701e-16
+    },
+    "volumeAboveFloatation": {
+     "pairfo": 5.356878030058046e-16,
+     "pairsvc": 5.356878030058046e-16
+    },
+    "groundedIceVolume": {
+     "pairfo": 7.87445619891061e-16,
+     "pairsvc": 9.44934743869273e-16
+    },
+    "groundedIceArea": {
+     "pairfo": 1.6499664070359422e-16,
+     "pairsvc": 1.6499664070359422e-16
+    }
+   },
+   "change_from_record0": {
+    "vol": {
+     "pairfo": 1.7136335372924805e-07,
+     "pairsvc": 0.0
+    },
+    "vaf": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "vol_grd": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "vol_flt": {
+     "pairfo": 1.7159618437290192e-07,
+     "pairsvc": 0.0
+    },
+    "area_grd": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_flt": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_tot": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    }
+   },
+   "basal_temperature": {
+    "max_dTb_K": {
+     "pairfo": 4.412754606164526e-10,
+     "pairsvc": 2.2737367544323206e-13
+    },
+    "n_dTb_switch": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    }
+   },
+   "pair_spread": {
+    "max_dH_m": 2.018567556660855e-06,
+    "globalstats_rel": {
+     "totalIceVolume": 7.201357090151399e-15,
+     "volumeAboveFloatation": 0.0,
+     "groundedIceVolume": 1.574891239782122e-16,
+     "groundedIceArea": 0.0
+    },
+    "change_from_record0": {
+     "vol": 1.7136335372924805e-07,
+     "vaf": 0.0,
+     "vol_grd": 0.0,
+     "vol_flt": 1.7159618437290192e-07,
+     "area_grd": 0.0,
+     "area_flt": 0.0,
+     "area_tot": 0.0
+    },
+    "basal_temperature": {
+     "max_dTb_K": 4.4133230403531343e-10,
+     "n_dTb_switch": 0.0
+    }
+   }
+  },
+  {
+   "record": 2,
+   "max_dH_m": {
+    "pairfo": 2.179646685362968e-06,
+    "pairsvc": 3.183231456205249e-12
+   },
+   "globalstats_rel": {
+    "totalIceVolume": {
+     "pairfo": 7.661154655999717e-15,
+     "pairsvc": 1.838677117439932e-15
+    },
+    "volumeAboveFloatation": {
+     "pairfo": 1.785613586343888e-15,
+     "pairsvc": 7.142454345375552e-16
+    },
+    "groundedIceVolume": {
+     "pairfo": 2.0473408013007686e-15,
+     "pairsvc": 1.1024142776234908e-15
+    },
+    "groundedIceArea": {
+     "pairfo": 1.6499347032844156e-16,
+     "pairsvc": 1.6499347032844156e-16
+    }
+   },
+   "change_from_record0": {
+    "vol": {
+     "pairfo": 1.3783574104309082e-07,
+     "pairsvc": 0.0
+    },
+    "vaf": {
+     "pairfo": 2.2351741790771484e-08,
+     "pairsvc": 0.0
+    },
+    "vol_grd": {
+     "pairfo": 2.2351741790771484e-08,
+     "pairsvc": 0.0
+    },
+    "vol_flt": {
+     "pairfo": 1.1688098311424255e-07,
+     "pairsvc": 0.0
+    },
+    "area_grd": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_flt": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    },
+    "area_tot": {
+     "pairfo": 0.0,
+     "pairsvc": 0.0
+    }
+   },
+   "basal_temperature": {
+    "max_dTb_K": {
+     "pairfo": 0.010000000000047748,
+     "pairsvc": 0.010000000000047748
+    },
+    "n_dTb_switch": {
+     "pairfo": 1.0,
+     "pairsvc": 1.0
+    }
+   },
+   "pair_spread": {
+    "max_dH_m": 2.179646543254421e-06,
+    "globalstats_rel": {
+     "totalIceVolume": 5.822477538559786e-15,
+     "volumeAboveFloatation": 1.0713681518063327e-15,
+     "groundedIceVolume": 9.449265236772779e-16,
+     "groundedIceArea": 0.0
+    },
+    "change_from_record0": {
+     "vol": 1.3783574104309082e-07,
+     "vaf": 2.2351741790771484e-08,
+     "vol_grd": 2.2351741790771484e-08,
+     "vol_flt": 1.1688098311424255e-07,
+     "area_grd": 0.0,
+     "area_flt": 0.0,
+     "area_tot": 0.0
+    },
+    "basal_temperature": {
+     "max_dTb_K": 1.7416937225789297e-08,
+     "n_dTb_switch": 0.0
+    }
+   }
+  }
+ ]
+}

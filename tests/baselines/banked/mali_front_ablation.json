@@ -1,0 +1,90 @@
+{
+ "because": "MALI's own results at 175ca1c47b, made by the pinned reference from the front-ablation fixture's runs",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "calving.0.ablatedVolumeDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.0.ablatedVolumeNonDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.0.calvingCFLdt": "<f8:(1,):a240a0f8d3458b2ec41174be55be6811",
+   "calving.0.calvingThickness": "<f8:(1020,):52cdee595a237b117ae0317f6383637c",
+   "calving.0.cellMask": "<i4:(1020,):66d547c66a1896019d510d83a77a3aa4",
+   "calving.0.edgeMask": "<i4:(3187,):df1d594b16d9d983d9dee0098326686a",
+   "calving.0.frontAblationMask": "<i4:(1020,):664bc11ccaacc26a7ce613a1f12e69ba",
+   "calving.0.requiredAblationVolumeDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.0.requiredAblationVolumeNonDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.0.thickness": "<f8:(1020,):c2c4aa408a1b337476cdd792a78ab5f8",
+   "calving.0.uReconstructX_top": "<f8:(1020,):2257e9c5e8dfd253f1b853ce71104283",
+   "calving.0.uReconstructY_top": "<f8:(1020,):9059f326df107f6b47c4332fe331c56c",
+   "calving.0.unablatedVolumeDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.0.unablatedVolumeNonDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.1.ablatedVolumeDynCell": "<f8:(1020,):db2e496975f86acbe83ab4af0c341f42",
+   "calving.1.ablatedVolumeNonDynCell": "<f8:(1020,):eef7712e3681c3494b0254ba683a0a7c",
+   "calving.1.calvingCFLdt": "<f8:(1,):a240a0f8d3458b2ec41174be55be6811",
+   "calving.1.calvingThickness": "<f8:(1020,):f068238fa3aa1e6c142ec644aed2d776",
+   "calving.1.calvingVelocity": "<f8:(1020,):15958f16263836adfc3621e4d2f9d007",
+   "calving.1.deltat": "<f8:(1,):de5d89956fb03707e9101a956a75ac05",
+   "calving.1.frontAblationMask": "<i4:(1020,):47d227ffb33c8ac39a7b87a07765f2f7",
+   "calving.1.requiredAblationVolumeDynCell": "<f8:(1020,):db2e496975f86acbe83ab4af0c341f42",
+   "calving.1.requiredAblationVolumeNonDynCell": "<f8:(1020,):3f5fdf12616d2782d719e91ad2228469",
+   "calving.1.unablatedVolumeDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "calving.1.unablatedVolumeNonDynCell": "<f8:(1020,):ea57129a181083808880401faeb2d2ff",
+   "input.bedTopography": "<f8:(1020,):d27231716577af1e7e56d6abf02e21f9",
+   "input.ismip6Runoff": "<f8:(1020,):4a0b9dde4baee27a5dbd5d619b1eeb47",
+   "input.ismip6shelfMelt_3dThermalForcing": "<f8:(1020, 6):c8eced7f3f055ed4fe48e68d7b4b7e62",
+   "input.ismip6shelfMelt_deltaT": "<f8:(1020,):c2b155798fd5ca9e3519bf60f9fe7770",
+   "input.ismip6shelfMelt_zOcean": "<f8:(6,):352121713e6fb2601bb2f3c41b764489",
+   "input.thickness": "<f8:(1020,):62e14a5de6623fd867c5a45cccacbe73",
+   "input.u_m_per_a": "<f8:(1020,):0e611c301b6f71045175a6f6bc83f64d",
+   "input.v_m_per_a": "<f8:(1020,):73392e2e83431624e350e156d462911e",
+   "mesh.angleEdge": "<f8:(3187,):012cf1cd2d1318a8fea54bb9da33f147",
+   "mesh.areaCell": "<f8:(1020,):35219b242498c91891b7bfe1ed902d55",
+   "mesh.cellsOnCell": "<i4:(1020, 6):c96af929eabe80d8e13f464793427215",
+   "mesh.cellsOnEdge": "<i4:(3187, 2):478cce422861069ae88c606bf2e895a3",
+   "mesh.cellsOnVertex": "<i4:(2168, 3):255c7db981f4b735d33658577d389a18",
+   "mesh.dcEdge": "<f8:(3187,):3891637e7182c3a16dd2617aac178a36",
+   "mesh.dvEdge": "<f8:(3187,):750b929062301b3cc297b9863fd5b748",
+   "mesh.edgesOnCell": "<i4:(1020, 6):4c0d4943eb2bfd16f724a97a1f4df92a",
+   "mesh.nEdgesOnCell": "<i4:(1020,):8300bbfb4dd6d3c54b47e37e2c9e97b5"
+  },
+  "fixture": {
+   "author": "tools/mali_reference/author_face_melt_fixture.py",
+   "default_namelist_sha256": "cfb857526be2cdcbf81c5c30f175c610a90f8e83dfe37e9a267173e8d83f482a",
+   "grid_sha256": "f47fe89c61a2e5e9937b7b6a962ea121b0a33b4638cdad1c0f891b3dd863502b"
+  },
+  "provenance": {
+   "albany_commit": "dfe1ca372",
+   "build": "175ca1c47b",
+   "build_mali_commit": "175ca1c47bec41970981cfb5628061ec1191182d",
+   "image_digest": "sha256:3383bcbdca7aa7d8ad4d591f90cb8f1f23d87bf706176b6c96ff963976912c83",
+   "mali_commit": "175ca1c47bec41970981cfb5628061ec1191182d",
+   "pins": {
+    "ALBANY": "dfe1ca372c239c27a8d390476aa6bcb4863015fa",
+    "ALLOW_INSECURE_CERTS": "false",
+    "BASE_IMAGE": "ghcr.io/sandialabs/albany@sha256:c58099621217c348739e56290daf0a795d98105881fa4d5d0d24f0596a5b21ed",
+    "FRONTEND": "docker.io/docker/dockerfile@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc",
+    "MALI": "ff9d3cc150140156ae3bf6023314bc6b0a83b945",
+    "MALI_ORG": "MALI-Dev",
+    "PLATFORM": "linux/amd64",
+    "SCORPIO": "0ccd7b061ed8dd873f31eda83516d4fcfd0d4f49",
+    "TRILINOS": "3c043582e12944ec4758738069e9e8439eab1266"
+   },
+   "recipe": "recipe_175ca1c47b"
+  },
+  "runs": {
+   "calving": {
+    "namelist_sha256": "8211513893a00b06e5fa7038544aeb23dbfdef496cf192183775d33d0e36c58f",
+    "options": {
+     "config_calving": "'specified_calving_velocity'",
+     "config_calving_specified_source": "'const'",
+     "config_calving_velocity_const": "2e-06",
+     "config_distribute_unablatedVolumeDynCell": ".true.",
+     "config_dynamic_thickness": "10.0",
+     "config_ice_density": "910.0",
+     "config_ocean_density": "1028.0",
+     "config_sea_level": "0.0"
+    }
+   }
+  }
+ },
+ "tree_state": ""
+}

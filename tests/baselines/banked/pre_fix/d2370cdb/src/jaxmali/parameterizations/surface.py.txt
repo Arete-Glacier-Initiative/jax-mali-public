@@ -1,0 +1,48 @@
+from __future__ import annotations
+import dataclasses
+import functools
+from typing import Any
+import jax.numpy as jnp
+import numpy as np
+from jaxmali.core.state import forcing_at
+from jaxmali.parameterizations.extent import upper_surface
+
+def _held(x: Any) -> Any:
+    return jnp.where(x == x, x, 0.0)
+
+def lapse_correction(rate: Any, upper: Any, reference: Any) -> Any:
+    return rate * (upper - reference)
+
+@dataclasses.dataclass(frozen=True)
+class LapsedField:
+    base: Any
+    rate: Any
+    reference: Any
+    bed_topography: Any
+    rho_ice: float
+    rho_ocean: float
+    sea_level: float = 0.0
+    to_model: Any = None
+
+    def in_mali_units(self, state: Any, t: Any) -> Any:
+        s = upper_surface(state.H, self.bed_topography, rho_ice=self.rho_ice, rho_ocean=self.rho_ocean, sea_level=self.sea_level)
+        corr = _held(lapse_correction(forcing_at(state, self.rate, t), s, self.reference))
+        return forcing_at(state, self.base, t) + corr
+
+    def at_state(self, state: Any, t: Any) -> Any:
+        value = self.in_mali_units(state, t)
+        return value if self.to_model is None else self.to_model(value)
+
+def lapsed_forcing(lapse: dict, *, sat: Any, bed_topography: Any, config: Any) -> 'tuple[LapsedField, LapsedField]':
+    from jaxmali.forcing.smb import smb_ice_equivalent
+    reference = np.asarray(lapse['reference'], dtype=np.float64)
+    if reference.min() < 0.0:
+        raise ValueError("surfaceElevationRef contains negative values — MALI refuses the run (mpas_li_advection.F:1163-1167: 'All values must be >= 0')")
+    if not (callable(sat) or hasattr(sat, 'clock_slot')):
+        field = jnp.asarray(sat)
+
+        def sat(t: Any, _f: Any=field) -> Any:
+            return _f
+    common = dict(reference=jnp.asarray(reference), bed_topography=jnp.asarray(bed_topography), rho_ice=config.rho_ice, rho_ocean=config.rho_ocean, sea_level=config.sea_level)
+    smb = LapsedField(base=lapse['sfc_mass_bal'], rate=lapse['smb_rate'], to_model=functools.partial(smb_ice_equivalent, rho_ice=config.rho_ice), **common)
+    return (smb, LapsedField(base=sat, rate=lapse['sat_rate'], **common))

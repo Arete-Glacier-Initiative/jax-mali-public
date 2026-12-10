@@ -1,0 +1,16 @@
+def _closure_seen(spans_s, counts):
+        spans_s = np.asarray(spans_s, float)
+        counts = np.asarray(counts, int)
+        _closure_log.append(counts.copy())
+        want = float(cfg.adaptive_force_interval) * _SPY
+        short = np.abs(spans_s - want) > 1e-3
+        _dtc = _dtc_holder[0]
+        if _dtc is not None and _dtc.cfl == "abort":
+            short &= counts >= step_capacity
+        bad = np.flatnonzero(short)
+        if bad.size and _closure_bad[0] is None:
+            _closure_bad[0] = (
+                f"forcing interval {int(bad[0])} closed at {spans_s[bad[0]]:.3f} s of "
+                f"{want:.3f} ({int(counts[bad[0]])} live steps): the step capacity "
+                f"{step_capacity} is too small — the epoch at its close is not at its instant"
+            )

@@ -1,0 +1,73 @@
+{
+ "what": "The generalized spectra the unit CG rows calibrate on: the rank-20 lambda of H_mis v = lambda T v (`--hessian-lowrank 20`, 60 products, the driver at np 1) on the humboldt twin (tests/petsc/fo_inversion_twins.py's build_twin_case on the assemblytruth_humboldt3km bundle, the truth at 0.2 of the case's friction, the case's prior): `prior` at the prior, `late` at the field Newton-CG's fifth step reaches (its descent's meta beside it). Each arm's meta.txt is banked under `metas`, its host, its run's directories and its commit's subject removed, each factorisation's values as its twin_invert.npz wrote them (with the npz's digest) and the line its run printed when it built them; tests/unit/banked_spectra.py's SPECTRA transcribes 1 + lambda at 5 significant digits.",
+ "because": "a calibration's spectra are taken on a fixture the repository holds, so a row can hold them",
+ "search": "the regimes were sought over 26 spectra of the twin (the truth at 0.6, 0.3, 0.2 and 0.1 of the friction; the case's and the uniform prior; Newton-CG to steps 0-30 and Gauss-Newton to 2 and 5): at the prior the spectrum is the truth's own at every truth (a top gap of 2.3x, 1.24x a rank); a leading gap above 5x appears at the fifth step under the truths at 0.2 and 0.1 (5.75x, 6.14x) and at the tenth under 0.1 (6.94x)",
+ "spectra": {
+  "prior": {
+   "arm": "twin_lr_mu02_k0",
+   "descent": null,
+   "lowrank_eigenvalues": [
+    883.080028557749,
+    384.28902495753795,
+    213.3870684981998,
+    170.8919376058526,
+    121.0351949146897,
+    94.70277081362305,
+    80.73748260073523,
+    67.43445000555988,
+    59.36300121925134,
+    45.75069699155464,
+    40.514010555551046,
+    36.026012332576066,
+    34.35423256867587,
+    28.713677302156896,
+    26.43471568532145,
+    21.586012706671124,
+    18.542052956759054,
+    17.713843518266998,
+    16.202468010438498,
+    14.86908150496718
+   ],
+   "npz_sha256": "43937008f06cce96710ac1efa94d8aeac0a840b882537c213b49432674d0f80b",
+   "built_line": "low-rank preconditioner BUILT at z0: rank 20 + oversample 10 = 60 products in 56.2 s; generalized eigenvalues 883.1 .. 14.87 (20 above 1)"
+  },
+  "late": {
+   "arm": "twin_lr_mu02_k5",
+   "descent": "twin_d_mu02_k5",
+   "lowrank_eigenvalues": [
+    2991591.1757708304,
+    519978.9414961234,
+    201832.92677937303,
+    168423.99671591888,
+    80399.69067643206,
+    61630.69411156973,
+    44043.68095207242,
+    33253.18392566892,
+    25304.734105675212,
+    22209.574045029716,
+    18195.134241023956,
+    14534.986022195282,
+    11961.127485703388,
+    9850.964407353998,
+    9214.065120599651,
+    7823.94694563139,
+    6549.72387857861,
+    6313.466718069759,
+    5850.985830068031,
+    4921.283525044232
+   ],
+   "npz_sha256": "44723556c64853ed834ef8eec85f94e5370254c2dc76f01ba1abfa439089d42f",
+   "built_line": "low-rank preconditioner BUILT at z0: rank 20 + oversample 10 = 60 products in 50.9 s; generalized eigenvalues 2.992e+06 .. 4921 (20 above 1)"
+  }
+ },
+ "meta_sha256": {
+  "twin_lr_mu02_k0": "d19085f620b15d419c4324d246588b654949b437dd899006680df1824d8d0e26",
+  "twin_lr_mu02_k5": "becda915ff3d87d47ebd049f1d97808e69269c0cf2c95f3ee0f66943b2658af1",
+  "twin_d_mu02_k5": "ce116f5fe8416f04b719e6282c14af4dda117b238726a07de074db48b047d72d"
+ },
+ "metas": {
+  "twin_lr_mu02_k0": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase spec/case_mu02\ncommand: examples/run_case.py spec/case_mu02 --out-dir spec/lr_mu02_k0 --tag twin --node-kind primitive --prior case --invert newton-cg --iters 0 --hessian-lowrank 20\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: 2a63e225-dc00-43f8-a197-ffe237236d93\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T19:26:19Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=all fo_linearization_retention=single fo_linearization_scope=all fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nvelocity support: dynamic\nexperiment: twin_experiment.json key 0b7d14eb46be2150de3f11da211342bd68347993079b4236b93711d555d251be config 87667cd1ca5b14436e61c9c568dc1089f8690ca8e2dc63f0bae9bcd5e3b79b8d\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=gradient cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=full cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=20 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recorded\ngn forward: separate\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=0 lin_head_bytes=0 lin_head_entries=0 lin_head_hits=0 lin_head_misses=0 lin_setup_bytes=0 lin_store_bytes=0 lin_store_bytes_binding=0 lin_store_bytes_coarse=0 lin_store_bytes_fields=0 lin_store_bytes_jacobian=0 lin_store_bytes_krylov=0 lin_store_bytes_pc=0 lin_store_entries=0 lin_store_evictions=0 lin_store_held=all lin_store_hits=0 lin_store_inserts=0 lin_store_max_states=0 lin_store_misses=0 lin_store_scope=all\ninvert: method=newton-cg J0=2.624717765e+04 J=2.624717765e+04 iters=0 cost=1 grad=1 hvp=0 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=2 newton=8 ksp=723 ksp_newton=37 ksp_linear=686 wall_s=59.3 seed=warm\nwall_s: 59.3\nsolves: 2\nnewton: 8\nksp: 723\nksp_newton: 37\nksp_linear: 686\npeak_rss_sum_mb: 2214.6\npeak_rss_ranks: 1\nobjective: 2.624717765e+04\nobjective0: 2.624717765e+04\nmethod: newton-cg\nseed: warm\ndriver finished 2026-12-09T19:27:22Z\nDRIVER_DONE\n",
+  "twin_lr_mu02_k5": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase spec/case_mu02\ncommand: examples/run_case.py spec/case_mu02 --out-dir spec/lr_mu02_k5 --tag twin --node-kind primitive --prior case --invert newton-cg --iters 0 --hessian-lowrank 20 --resume spec/d_mu02_k5/twin_invert.npz --resume-state controls\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: 2a63e225-dc00-43f8-a197-ffe237236d93\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T19:28:12Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=all fo_linearization_retention=single fo_linearization_scope=all fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nvelocity support: dynamic\nexperiment: twin_experiment.json key 9f4f34be8a51bd4ba21f2683357053ac5e6f73b821664fbbb3bf47ea59f242b9 config 2a2a59e0d4f87e12f5aa13372de3062852136825bb4cbfd6c9313b410717224a\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=gradient cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=full cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=20 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recorded\ngn forward: separate\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=0 lin_head_bytes=0 lin_head_entries=0 lin_head_hits=0 lin_head_misses=0 lin_setup_bytes=0 lin_store_bytes=0 lin_store_bytes_binding=0 lin_store_bytes_coarse=0 lin_store_bytes_fields=0 lin_store_bytes_jacobian=0 lin_store_bytes_krylov=0 lin_store_bytes_pc=0 lin_store_entries=0 lin_store_evictions=0 lin_store_held=all lin_store_hits=0 lin_store_inserts=0 lin_store_max_states=0 lin_store_misses=0 lin_store_scope=all\ninvert: method=newton-cg J0=1.706538339e+04 J=1.706538339e+04 iters=0 cost=1 grad=1 hvp=0 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=2 newton=8 ksp=709 ksp_newton=33 ksp_linear=676 wall_s=52.4 seed=warm\nwall_s: 52.4\nsolves: 2\nnewton: 8\nksp: 709\nksp_newton: 33\nksp_linear: 676\npeak_rss_sum_mb: 1993.9\npeak_rss_ranks: 1\nobjective: 1.706538339e+04\nobjective0: 1.706538339e+04\nmethod: newton-cg\nseed: warm\ndriver finished 2026-12-09T19:29:07Z\nDRIVER_DONE\n",
+  "twin_d_mu02_k5": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase spec/case_mu02\ncommand: examples/run_case.py spec/case_mu02 --out-dir spec/d_mu02_k5 --tag twin --node-kind primitive --prior case --invert newton-cg --iters 5\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: 2a63e225-dc00-43f8-a197-ffe237236d93\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T19:27:25Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=all fo_linearization_retention=single fo_linearization_scope=all fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nexperiment: twin_experiment.json key ab1a1b5dfd1c908ef7e0a10143169b45610465b04ee401dd8514c400ea1f6c5d config d57d3ae56235b6d91eb1e09040aaff71463dcfb17f0206195b813e8f45242b51\nvelocity support: dynamic\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=gradient cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=full cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=0 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recorded\ngn forward: separate\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=0 lin_head_bytes=0 lin_head_entries=0 lin_head_hits=0 lin_head_misses=0 lin_setup_bytes=0 lin_store_bytes=0 lin_store_bytes_binding=0 lin_store_bytes_coarse=0 lin_store_bytes_fields=0 lin_store_bytes_jacobian=0 lin_store_bytes_krylov=0 lin_store_bytes_pc=0 lin_store_entries=0 lin_store_evictions=0 lin_store_held=all lin_store_hits=0 lin_store_inserts=0 lin_store_max_states=0 lin_store_misses=0 lin_store_scope=all\ninvert: method=newton-cg J0=2.624717765e+04 J=1.706538336e+04 iters=5 cost=10 grad=5 hvp=4 negcurv=3 second_order=4 fallback=0 served=1 refused=0 solves=14 newton=37 ksp=260 ksp_newton=156 ksp_linear=104 wall_s=39.5 seed=warm\nwall_s: 39.5\nsolves: 14\nnewton: 37\nksp: 260\nksp_newton: 156\nksp_linear: 104\npeak_rss_sum_mb: 2013.0\npeak_rss_ranks: 1\nobjective: 1.706538336e+04\nobjective0: 2.624717765e+04\nmethod: newton-cg\nseed: warm\ndriver finished 2026-12-09T19:28:08Z\nDRIVER_DONE\n"
+ }
+}

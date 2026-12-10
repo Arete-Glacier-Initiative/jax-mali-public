@@ -1,0 +1,12 @@
+# COMPASS's dome and circular-shelf cases as COMPASS defines them: the first-order and SIA
+# smoke, decomposition and restart tests at 2 km, the variable-resolution dome, and the
+# circular shelf's decomposition test.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+dome_2000m_fo_smoke_test	landice/dome/2000m/fo_smoke_test
+dome_2000m_fo_decomposition_test	landice/dome/2000m/fo_decomposition_test
+dome_2000m_fo_restart_test	landice/dome/2000m/fo_restart_test
+dome_2000m_sia_decomposition_test	landice/dome/2000m/sia_decomposition_test
+dome_2000m_sia_restart_test	landice/dome/2000m/sia_restart_test
+dome_variable_resolution_fo_decomposition_test	landice/dome/variable_resolution/fo_decomposition_test
+dome_variable_resolution_sia_decomposition_test	landice/dome/variable_resolution/sia_decomposition_test
+circular_shelf_decomposition_test	landice/circular_shelf/decomposition_test

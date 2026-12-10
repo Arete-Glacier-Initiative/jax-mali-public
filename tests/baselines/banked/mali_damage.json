@@ -1,0 +1,101 @@
+{
+ "because": "MALI's own results at fab1754df3, captured from hist_08's MALI run that test_damage_vs_mali's D7 reads (its first fixture, steps 1 and 2)",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cells": "<i8:(2827,):c1a57829f40b13735eebde031fb0e25b",
+   "class.beside_grounded": "<i8:(12,):ed491997ede81e1812c9426866c8cf35",
+   "class.capped": "<i8:(12,):1a17f49e6f0f60e167ccdb18f9c85bfb",
+   "class.floating_zero": "<i8:(12,):db41a61bcac0fd6447bb3c72bfc72329",
+   "class.grounded_zeroed": "<i8:(9,):5a260f5d1eb3c9ba40ad0edc6c655d3f",
+   "class.grown": "<i8:(12,):5c140aaa26eeffccc68bb5cd241f69b5",
+   "class.healed": "<i8:(12,):4660ed92ebe18fe96a6b07c39a6607f1",
+   "class.kept_where_calved": "<i8:(12,):e99d132562a42cfc2325ca83c78c2ebd",
+   "core": "<i8:(80,):9bd81568734a4e87867652a4a5f90cdc",
+   "grid.bedTopography": "<f8:(2827,):4daad1770834b69f6aae30afbb7073d8",
+   "grid.damageMax": "<f8:(2827,):70ebbcf27a3b7ed78e5576e9070bf7e6",
+   "mesh.angleEdge": "<f8:(10024,):ae0ca5ab0bb2a9a3e4107b7ffff11559",
+   "mesh.areaCell": "<f8:(2827,):98008216c93976d5b97d2011ae018a01",
+   "mesh.cellsOnCell": "<i4:(2827, 7):6f2649b502fbf62eaebda73c4fe9c6e9",
+   "mesh.cellsOnEdge": "<i4:(10024, 2):d89e0e6e21da49e361d78b8c01e574a5",
+   "mesh.cellsOnVertex": "<i4:(7264, 3):08ca7ceebe00ac5191b01a5f65240320",
+   "mesh.dcEdge": "<f8:(10024,):91af2f2af22b807b5988826c47cb1043",
+   "mesh.dvEdge": "<f8:(10024,):d037db95afc5592fa3fc24cc50aaaea4",
+   "mesh.edgesOnCell": "<i4:(2827, 7):ab0bc4a869d72c5de14519f0a2db2455",
+   "mesh.indexToCellID": "<i4:(2827,):2fe1d3639c845d586b5a35feabfd4a69",
+   "mesh.layerThicknessFractions": "<f8:(5,):8710b29a37b7f7f2bea2fadc19ef17bc",
+   "mesh.nEdgesOnCell": "<i4:(2827,):5764201c057aa9d302edb87ae590b94e",
+   "mesh.xCell": "<f8:(2827,):7d96a973ec6d807d9884b84027a08c72",
+   "mesh.xEdge": "<f8:(10024,):dff5d10cfbbd696cef7e73b707e1a8a5",
+   "mesh.yCell": "<f8:(2827,):3f7ac016e47683d2d79f454db314da8e",
+   "mesh.yEdge": "<f8:(10024,):86426728cee0a5daff6846d225613a29",
+   "mesh.zCell": "<f8:(2827,):961fb982296fdb022ee9651126fdf3d3",
+   "mesh.zEdge": "<f8:(10024,):29287b60fb12ecfdac6b05afbed04d52",
+   "ranks.cellProcID": "<i4:(2827,):cb12c64a66693a0a0e58f8e35d00ae3a",
+   "start.cellMask": "<i4:(2827,):792304899db33b79f57c35dbaf424ab3",
+   "start.damage": "<f8:(2827,):9e8b06ed6c4b9b07398946019bdc7096",
+   "start.stiffnessFactor": "<f8:(2827,):3ef9e73d14b6852ba122ee9ad44a1d8b",
+   "start.thickness": "<f8:(2827,):f51dcbe6277a3f63a6e589f2b3f1b617",
+   "start.uReconstructX": "<f8:(2827, 6):075ebbcefc31e2ff7872fd8724a50f39",
+   "start.uReconstructY": "<f8:(2827, 6):6df8d2b5e974716b3e76542b7ebe4f99",
+   "step.basalMassBalApplied": "<f8:(2827,):3c62bd39414d90ef5f355c1618ef0428",
+   "step.calvingThickness": "<f8:(2827,):0310df14caf2b784ed66aade07cc9730",
+   "step.cellMask": "<i4:(2827,):8247d98adca4a8a134de81bc7f83d75a",
+   "step.damage": "<f8:(2827,):b231b6736305dd4168ae44a506407f97",
+   "step.deltat": "<f8:(1,):8f990558ee8d2a666c85d689ff7b7a41",
+   "step.floatingBasalMassBal": "<f8:(2827,):a7f07ae55f34e29b6077ab7a6bef85ff",
+   "step.layerNormalVelocity": "<f8:(10024, 5):4967afeb359f5f55dcdd3e2ffddd128f",
+   "step.restoreThickness": "<f8:(2827,):961fb982296fdb022ee9651126fdf3d3",
+   "step.sfcMassBalApplied": "<f8:(2827,):52a50dcb0c35bdd983e7af1a7b8bce0b",
+   "step.thickness": "<f8:(2827,):d95b285ef605b3580b65854e3c0683db"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "landice_grid.nc": 154097396,
+    "output_fullstep_2000.nc": 214158108,
+    "output_fullstep_2001.nc": 214158108,
+    "output_state_2000.nc": 254114340
+   },
+   "git_version": {
+    "output_fullstep_2000.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output_fullstep_2001.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output_state_2000.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "44a5252395080f3215d896d482b39108f489fc9127e2a1cdc8408190514b1446",
+   "options": {
+    "config_calculate_damage": ".true.",
+    "config_damage_gl_setting": "'nye'",
+    "config_damage_preserve_threshold": "0.0",
+    "config_default_flowParamA": "3.1709792e-24",
+    "config_do_restart": ".false.",
+    "config_dynamic_thickness": "10.0",
+    "config_flowLawExponent": "3.0",
+    "config_ice_density": "910.0",
+    "config_ocean_density": "1028.0",
+    "config_preserve_damage": ".false.",
+    "config_sea_level": "0.0"
+   },
+   "records": {
+    "ranks": [
+     "output_state_2000.nc",
+     0
+    ],
+    "start": [
+     "output_fullstep_2000.nc",
+     0
+    ],
+    "step": [
+     "output_fullstep_2001.nc",
+     0
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

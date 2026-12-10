@@ -1,0 +1,86 @@
+# The physics fixtures: MISMIP+, EISMINT2 and the enthalpy benchmark with a process MALI
+# runs switched on, painted or planted, each 10 years at a fixed 1-year step with yearly
+# records unless it says otherwise. Each must be able to fail the gate it feeds, and the
+# figure that shows it is asserted in the gate that reads it.
+#
+# mismipplus_8000m_restore10y_gl: restore_calving_front, with apply_calving_mask off. The
+#   marine front carries flux through it, so ice advects past the initial front at every
+#   step and the restore removes it. Asserted: globalStats' totalCalvingFlux > 0, which
+#   under config_calving = 'none' is the restore alone.
+#
+# mismipplus_2000m_transient10y_gl: the 2 km smoke-test mesh, a spun-up steady state with a
+#   sheared marine trough, for the transport at shear: the fraction of edges whose layer
+#   columns mix signs is 0.0010 here (32 of 33,547 edges), the measure its gate asserts
+#   above a stated floor from the bundle's own normalVelocity records.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+mismipplus_8000m_restore10y_gl	landice/mismipplus/spin_up	config_run_duration='0010-00-00_00:00:00' config_adaptive_timestep=.false. config_dt='0001-00-00_00:00:00' output_interval=0001-00-00_00:00:00 config_apply_calving_mask=.false. config_restore_calving_front=.true. config_restore_calving_front_prevent_retreat=.false.
+mismipplus_2000m_transient10y_gl	landice/mismipplus/smoke_test/2000m	config_run_duration='0010-00-00_00:00:00' config_adaptive_timestep=.false. config_dt='0001-00-00_00:00:00' output_interval=0001-00-00_00:00:00
+#
+# mismipplus_8000m_bmbmismip10y_gl: the 'mismip' floating melt
+#   (mpas_li_iceshelf_melt.F:298-302,504: omega 0.2 / yr, H0 75 m, z0 -100 m), which acts
+#   on floating ice and ice-free ocean (497-499). The spin-up's ice is about 100 m thick,
+#   its draft -88 m, above z0, so the melt is at most 0.009 Gt / yr; the 2 km state below
+#   has the shelf and drafts that make it act.
+mismipplus_8000m_bmbmismip10y_gl	landice/mismipplus/spin_up	config_run_duration='0010-00-00_00:00:00' config_adaptive_timestep=.false. config_dt='0001-00-00_00:00:00' output_interval=0001-00-00_00:00:00 config_basal_mass_bal_float='mismip'
+mismipplus_2000m_bmbmismip10y_gl	landice/mismipplus/smoke_test/2000m	config_run_duration='0010-00-00_00:00:00' config_adaptive_timestep=.false. config_dt='0001-00-00_00:00:00' output_interval=0001-00-00_00:00:00 config_basal_mass_bal_float='mismip'
+#
+# mismipplus_8000m_removal{berg,islet}10y_gl: iceberg and small-island removal, authored
+#   by doctor_removal_fixture.py from the spin_up run_model (landice_model on one rank).
+#   A 5 m feature is ringed by carved bare cells, the surface mass balance is zeroed on the
+#   feature and its ring, and the other front processes are off. One feature a bundle: the
+#   island cleanup removes a berg beside it before li_remove_icebergs runs. MALI also runs
+#   li_calve_ice at initialization (mpas_li_core.F:838), so the features are gone in
+#   record 0, and a model run applies the removal to its initial state. Asserted: the
+#   first year's totalCalvingFlux equals doctoring.json's planted volume.
+# bundle_name	authoring script and its arguments (run by hand, not by run_batch.sh)	patches
+mismipplus_8000m_removalberg10y_gl	doctor_removal_fixture.py spin_up/8000m/run_model berg	see doctoring.json
+mismipplus_8000m_removalislet10y_gl	doctor_removal_fixture.py spin_up/8000m/run_model islet	see doctoring.json
+#
+# mismipplus_2000m_bmbismip6_10y_gl: the ISMIP6 quadratic melt, authored by
+#   author_ismip6_fixture.py from the 2 km bmbmismip run_model: ismip6shelfMelt_* fields in
+#   the grid, 2 ocean layers (z -50 and -700 m), a 1.0 C horizontal gradient of thermal
+#   forcing (a constant forcing cannot fail the basin-mean path), deltaT 0.2 K, gamma0
+#   14477 m / yr (ISMIP6's median), one basin, zero offset; landice_model on one rank. The
+#   output carries floatingBasalMassBal and its applied field: globalStats books the
+#   applied flux (mpas_li_global_stats.F:408), which departs from the law where cells melt
+#   out (mpas_li_advection.F:1052-1070), so the law's gate is per cell against the raw
+#   field. Asserted: at least 100 floating cells, the flux acts, drafts below z[0], a basin
+#   margin of 0.15 K at least, the raw and applied fields differ somewhere, and the first
+#   year's integral matches globalStats to 1e-8.
+mismipplus_2000m_bmbismip6_10y_gl	author_ismip6_fixture.py 2000m bmbmismip run_model	see doctoring.json
+#
+# enthalpybenchA_1000m_temp100k_warm: the 'temperature' vertical solver, authored by
+#   author_thermal_fixture.py from enthalpy benchmark A's phase1: the solver switched from
+#   enthalpy to temperature, surfaceAirTemperature warmed to 268.15 K (at phase1's -30 C the
+#   bed stays frozen), groundedBasalMassBal in the output. With velocity and tracer
+#   advection 'none' the vertical column is the only process acting. Asserted: the bed
+#   reaches the pressure melting point within the series and the basal melt acts.
+enthalpybenchA_1000m_temp100k_warm	author_thermal_fixture.py enthalpy_benchmark_A phase1	see doctoring.json
+#
+# eismint2f_25km_thermaladv200y: the prognostic temperature step composed (thermal solve,
+#   layer advection, layered surface mass balance, sigma remap) under MALI's velocity,
+#   authored by author_advection_fixture.py from the EISMINT2 decomposition test's
+#   1proc_run: the EISMINT2-F forcing painted (COMPASS's run_experiment.py formulas), the
+#   dome (H up to 1500 m) seeded from the source bundle's final record, 200 years at a
+#   fixed 1-year step with yearly records. li_thermal_solver runs before the advection
+#   (mpas_li_time_integration_fe_rk.F:291 and :1193), and within the advection the mass
+#   balance precedes the remap. Asserted: the temperature moves by more than 5 K on
+#   always-iced cells, and the control without advection fails by more than 1 K.
+eismint2f_25km_thermaladv200y	author_advection_fixture.py eismint2 1proc_run	see doctoring.json
+#
+# mismipplus_8000m_coupledtherm10y_gl: temperature feeding the velocity, authored by
+#   author_coupled_thermal_fixture.py from the 8 km spun run_model: thermal_solver
+#   'temperature', and the deck's Viscosity sublist removed, so the interface's default,
+#   temperature-based, applies. Painted: a 12 K horizontal gradient of surface temperature,
+#   15 K warmer toward the bed, basalHeatFlux 4.2e-2. The output carries
+#   wachspressWeightVertex, the vertex-to-cell map of the dissipation. The floating base's
+#   seawater Dirichlet condition and the base case's apply_calving_mask both act on it.
+#   Asserted: the deck parses as temperature-based, the temperature moves by more than
+#   5 K, and the velocity's response to the temperature is above a floor.
+mismipplus_8000m_coupledtherm10y_gl	author_coupled_thermal_fixture.py spin_up/8000m run_model	see doctoring.json
+#
+# mismipplus_8000m_stiffness2y_gl: a painted stiffnessFactor (0.5 + 1.5 x_norm), under the
+#   stock Uniform-A deck, whose interface default applies it; 2 years at a fixed step with
+#   normalVelocity in the records. Asserted: the painted span is [0.5, 2.0], and the painted
+#   and unit stiffness give velocities more than 1 m / yr apart.
+mismipplus_8000m_stiffness2y_gl	author_stiffness_fixture.py spin_up/8000m run_model	see doctoring.json

@@ -1,0 +1,64 @@
+{
+ "because": "MALI's own results at fab1754df3, captured from the existing run of the 2 km MISMIP+ case with the ISMIP6 melt law (the reference's mismipplus_2000m_bmbismip6_10y_gl), its record 5, where the Dirichlet special case and the vertex validity guard act",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cells": "<i4:(228,):82a19d2e95b033f21bfb816af11f90a9",
+   "class.dirichlet_special_case": "<i8:(4,):aea34a17c307d6c9862144502712027a",
+   "class.validity_guard": "<i8:(4,):fcadb645046ed8315719284efbf7bcbb",
+   "core": "<i8:(8,):ff9208657b23a5ce2d87a2284974db3e",
+   "grid.bedTopography": "<f8:(228,):3f21a6bcc4d9012b8b35a0076a3e0084",
+   "grid.dirichletVelocityMask": "<i4:(228, 11):2ac1f4943e173aebf3995a5f497247f6",
+   "mesh.angleEdge": "<f8:(826,):2473491c54d9699d090aa28e2db5639e",
+   "mesh.areaCell": "<f8:(228,):c3a1e44d919db30c980d37e3d687e589",
+   "mesh.cellsOnCell": "<i4:(228, 6):59478263ddd3f2e336a9c2ab00c7bd25",
+   "mesh.cellsOnEdge": "<i4:(826, 2):a0bbb9d78ac570698611a0ada9c207db",
+   "mesh.cellsOnVertex": "<i4:(604, 3):34223f0089a76785f732dbcbf749bdcc",
+   "mesh.dcEdge": "<f8:(826,):f1942fc87c400624975adf03ae99f284",
+   "mesh.dvEdge": "<f8:(826,):a6d5175ce0473d23581b30130a014d73",
+   "mesh.edgesOnCell": "<i4:(228, 6):7588f979fd212ce0400d84ab11357342",
+   "mesh.indexToCellID": "<i4:(228,):012001949a00c5e1b690b7275bd657f3",
+   "mesh.layerThicknessFractions": "<f8:(10,):64b17144a20db0f83bb7ccaecf48f1f3",
+   "mesh.nEdgesOnCell": "<i4:(228,):54ebb01812cacfa5ae131c0c703d983c",
+   "mesh.xCell": "<f8:(228,):1777a5dc9ed77c287a1c49b657af8482",
+   "mesh.xEdge": "<f8:(826,):d5733da6398b3e962f59ab02eb1b9353",
+   "mesh.yCell": "<f8:(228,):ce11c0358124dbaf37a4e6d8f4411455",
+   "mesh.yEdge": "<f8:(826,):77f1fe433a5cd67cdba48e6d4315e084",
+   "mesh.zCell": "<f8:(228,):d68334e72457a9eefb367b20fe21b635",
+   "mesh.zEdge": "<f8:(826,):a9fda0334f093975c32b45ea53f69d81",
+   "step.cellMask": "<i4:(228,):7402538c3b62dd4f5fe101b0fbc94ba4",
+   "step.edgeMask": "<i4:(826,):26e32f3433d32535d02986830839e33f",
+   "step.thickness": "<f8:(228,):6bd0f93a66b1d7ace4fa549279526cdc",
+   "step.vertexMask": "<i4:(604,):83a10f611f6fec1d8b4b5e948597dd99"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "landice_grid.nc": 20128256,
+    "output.nc": 91202248
+   },
+   "git_version": {
+    "output.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "87b4c9e8d46c187c9504f958bd0528f527cb9723eae83ef87a509e1cf4ada49d",
+   "options": {
+    "config_dynamic_thickness": "10.0",
+    "config_ice_density": "910.0",
+    "config_ocean_density": "1028.0",
+    "config_sea_level": "0.0"
+   },
+   "records": {
+    "step": [
+     "output.nc",
+     5
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

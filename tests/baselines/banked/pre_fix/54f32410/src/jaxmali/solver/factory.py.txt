@@ -1,0 +1,175 @@
+import os
+from typing import Any, NamedTuple
+from jaxmali.solver.diagnostic import DEFAULT_NODE_KIND
+_PRODUCTION_MONITORS = {'snes_monitor': '', 'snes_converged_reason': '', 'snes_linesearch_monitor': '', 'ksp_converged_reason': ''}
+_DERIVATIVE_PC_KEY = 'fo_derivative_preconditioner'
+_DERIVATIVE_PC_ENV = 'JAXMALI_FO_DERIVATIVE_PC'
+
+def derivative_pc_for_case(template_dir: str, requested: 'str | None'=None) -> str:
+    from jaxmali.core.config import FO_SPELLINGS, fo_spellings_from_template
+    values = tuple(FO_SPELLINGS[_DERIVATIVE_PC_KEY]['values'])
+    override = os.environ.get(_DERIVATIVE_PC_ENV, '')
+    for where, v in (('derivative_pc', requested), (_DERIVATIVE_PC_ENV, override)):
+        if v and v not in values:
+            raise ValueError(f'{where}={v!r}: not one of {values}')
+    if requested and override and (requested != override):
+        raise ValueError(f'derivative_pc={requested!r} disagrees with {_DERIVATIVE_PC_ENV}={override!r}: the caller and the arm-level override name different preconditioners, and neither wins silently')
+    return requested or override or fo_spellings_from_template(template_dir)[_DERIVATIVE_PC_KEY]
+_LIN_RETENTION_KEY = 'fo_linearization_retention'
+_LIN_RETENTION_ENV = 'JAXMALI_FO_LINEARIZATION_RETENTION'
+
+def linearization_retention_for_case(template_dir: str, requested: 'str | None'=None) -> str:
+    from jaxmali.core.config import FO_SPELLINGS, fo_spellings_from_template
+    values = tuple(FO_SPELLINGS[_LIN_RETENTION_KEY]['values'])
+    override = os.environ.get(_LIN_RETENTION_ENV, '')
+    for where, v in (('linearization_retention', requested), (_LIN_RETENTION_ENV, override)):
+        if v and v not in values:
+            raise ValueError(f'{where}={v!r}: not one of {values}')
+    if requested and override and (requested != override):
+        raise ValueError(f'linearization_retention={requested!r} disagrees with {_LIN_RETENTION_ENV}={override!r}: the caller and the arm-level override name different stores, and neither wins silently')
+    return requested or override or fo_spellings_from_template(template_dir)[_LIN_RETENTION_KEY]
+_LIN_HELD_KEY = 'fo_linearization_held'
+_LIN_HELD_ENV = 'JAXMALI_FO_LIN_HELD'
+_LIN_SCOPE_KEY = 'fo_linearization_scope'
+_LIN_SCOPE_ENV = 'JAXMALI_FO_LIN_SCOPE'
+
+def _argument_spelling_for_case(key: str, env: str, arg: str, template_dir: str, requested: 'str | None') -> str:
+    from jaxmali.core.config import FO_SPELLINGS, fo_spellings_from_template
+    values = tuple(FO_SPELLINGS[key]['values'])
+    override = os.environ.get(env, '')
+    for where, v in ((arg, requested), (env, override)):
+        if v and v not in values:
+            raise ValueError(f'{where}={v!r}: not one of {values}')
+    if requested and override and (requested != override):
+        raise ValueError(f'{arg}={requested!r} disagrees with {env}={override!r}: the caller and the arm-level override name different configurations, and neither wins silently')
+    return requested or override or fo_spellings_from_template(template_dir)[key]
+
+def linearization_held_for_case(template_dir: str, requested: 'str | None'=None) -> str:
+    return _argument_spelling_for_case(_LIN_HELD_KEY, _LIN_HELD_ENV, 'linearization_held', template_dir, requested)
+
+def linearization_scope_for_case(template_dir: str, requested: 'str | None'=None) -> str:
+    return _argument_spelling_for_case(_LIN_SCOPE_KEY, _LIN_SCOPE_ENV, 'linearization_scope', template_dir, requested)
+_CAPACITY_KEY = 'fo_capacity'
+_CAPACITY_ENV = 'JAXMALI_FO_CAPACITY'
+
+def capacity_for_case(template_dir: str, requested: 'str | None'=None) -> str:
+    return _argument_spelling_for_case(_CAPACITY_KEY, _CAPACITY_ENV, 'capacity', template_dir, requested)
+_ADJOINT_RTOL_ENV = 'JAXMALI_FO_ADJOINT_RTOL'
+
+def adjoint_rtol_for_case(requested: 'float | None'=None) -> 'float | None':
+
+    def _parse(where: str, v: 'float | str | None') -> 'float | None':
+        if v is None or v == '':
+            return None
+        x = float(v)
+        if not 0.0 < x < 1.0:
+            raise ValueError(f'{where}={v!r}: a linear-solve tolerance lies in (0, 1)')
+        return x
+    caller = _parse('adjoint_rtol', requested)
+    override = _parse(_ADJOINT_RTOL_ENV, os.environ.get(_ADJOINT_RTOL_ENV))
+    if caller is not None and override is not None and (caller != override):
+        raise ValueError(f'adjoint_rtol={caller!r} disagrees with {_ADJOINT_RTOL_ENV}={override!r}: the caller and the arm-level override name different operators, and neither wins silently')
+    return caller if caller is not None else override
+
+def _fast_ice_limit(template_dir: str, config: Any, backend: Any=None):
+    import functools
+    import numpy as np
+    from jaxmali.core.config import Config
+    from jaxmali.core.constants import SECONDS_PER_YEAR
+    from jaxmali.mesh.io import edge_projection_from_file, file_edge_map, layer_fractions_from_grid
+    from jaxmali.parameterizations.extent import limit_fast_ice
+    grid = os.path.join(template_dir, 'landice_grid.nc')
+    it = getattr(backend, '_interp', None)
+    if it is None:
+        it = edge_projection_from_file(grid)
+    cap_ms = Config.__dataclass_fields__['unrealistic_velocity'].default if config is None else float(config.unrealistic_velocity)
+    return functools.partial(limit_fast_ice, edge_interp=type(it)(*(np.ascontiguousarray(a) for a in it)), edge_rows=np.asarray(file_edge_map(grid), dtype=np.int32), layer_fractions=np.asarray(layer_fractions_from_grid(grid), dtype=np.float64), cap=cap_ms * SECONDS_PER_YEAR)
+
+class SolverBinding(NamedTuple):
+    process: Any
+    solver: Any
+    seed: 'tuple | None'
+    params: dict
+
+def solver_from_case(kind: 'str | None', *, template_dir: str='', grid_path: str='', thermal: bool=False, rho_ice: float=0.0, config: Any=None, node_kind: str=DEFAULT_NODE_KIND, derivative_pc: 'str | None'=None, adjoint_rtol: 'float | None'=None, derivative_elem_block: 'int | None'=None, linearization_retention: 'str | None'=None, linearization_held: 'str | None'=None, linearization_scope: 'str | None'=None, capacity: 'str | None'=None) -> SolverBinding:
+    from jaxmali.solver.base import limited_velocity_process, params_from_controls, velocity_process
+    if derivative_pc is not None and kind != 'fo':
+        raise NotImplementedError(f"derivative_pc={derivative_pc!r} is the FO backend's derivative preconditioner; backend {kind!r} has none to select")
+    if derivative_elem_block is not None and kind != 'fo':
+        raise NotImplementedError(f"derivative_elem_block={derivative_elem_block!r} is the FO backend's derivative kernels' element block; backend {kind!r} has none to select")
+    if linearization_retention is not None and kind != 'fo':
+        raise NotImplementedError(f"linearization_retention={linearization_retention!r} is the FO backend's per-state linearization store; backend {kind!r} has none to select")
+    for _n, _v in (('linearization_held', linearization_held), ('linearization_scope', linearization_scope)):
+        if _v is not None and kind != 'fo':
+            raise NotImplementedError(f"{_n}={_v!r} refines the FO backend's per-state linearization store; backend {kind!r} has none to select")
+    if adjoint_rtol is not None and kind != 'fo':
+        raise NotImplementedError(f"adjoint_rtol={adjoint_rtol!r} is the FO backend's derivative linear-solve tolerance; backend {kind!r} has none to select")
+    if kind in ('service', 'sia') and template_dir:
+        from jaxmali.core.config import fo_modes_from_template
+        _m = fo_modes_from_template(template_dir)
+        _on = {k: name for k, name in (('fed_tip_rule', 'front_fed_tip_ceiling'), ('free_component_rule', 'front_free_component_out_of_solve'), ('velocity_cap_rule', 'velocity_cap_limit_fast_ice')) if _m[k] != 'none'}
+        if _on:
+            from jaxmali.solver.capabilities import Refusal, SolverRefusal
+            if kind != 'sia':
+                from jaxmali.solver.mali.capabilities import MALI_CAPABILITIES
+                name = next(iter(_on.values()))
+                raise SolverRefusal(name, MALI_CAPABILITIES.refused[name])
+            raise SolverRefusal(f'sia:{','.join(_on)}', Refusal(cause=f"the case selects {sorted(_on)} (namelist.jaxmali); the SIA arm solves on its own dynamic set and cannot honour a front variant, and threads no cell × interface velocity for MALI's cap to read", receipt=', '))
+    if kind is None:
+        identity = velocity_process(lambda m, s, c: s.u_edge)
+        identity.stage_masks = 'none'
+        return SolverBinding(identity, None, None, {})
+    if kind == 'fo':
+        from jaxmali.core.config import fo_modes_from_template, fo_petsc_options_from_template, fo_spellings_from_template
+        from jaxmali.solver.fo.assembly import apply_fo_modes
+        from jaxmali.solver.fo.head import FOBackend, FOSolver, fo_forward_thermal_velocity_process
+        from jaxmali.solver.fo.solve import set_active_spellings
+        modes = fo_modes_from_template(template_dir)
+        _spellings = fo_spellings_from_template(template_dir)
+        _spellings.pop(_DERIVATIVE_PC_KEY, None)
+        _spellings.pop(_LIN_RETENTION_KEY, None)
+        _spellings.pop(_LIN_HELD_KEY, None)
+        _spellings.pop(_LIN_SCOPE_KEY, None)
+        _spellings.pop(_CAPACITY_KEY, None)
+        set_active_spellings(_spellings)
+        _tol_override = os.environ.get('JAXMALI_FO_NORM_F_TOL')
+        backend = FOBackend(template_dir, norm_f_scaled_tol=None if not _tol_override else float(_tol_override), adjoint_rtol=adjoint_rtol_for_case(adjoint_rtol), petsc_options={**_PRODUCTION_MONITORS, **fo_petsc_options_from_template(template_dir)}, derivative_pc=derivative_pc_for_case(template_dir, derivative_pc), derivative_elem_block=0 if derivative_elem_block is None else derivative_elem_block, linearization_retention=linearization_retention_for_case(template_dir, linearization_retention), linearization_held=linearization_held_for_case(template_dir, linearization_held), linearization_scope=linearization_scope_for_case(template_dir, linearization_scope), capacity=capacity_for_case(template_dir, capacity))
+        backend._static = apply_fo_modes(backend._static, modes)
+        solver = FOSolver(backend, node_kind=node_kind)
+        seed = solver.initial_seed()
+        params: dict = {}
+        if thermal:
+            vel = fo_forward_thermal_velocity_process(solver, params)
+        else:
+            vel = velocity_process(lambda m, s, c: solver.solve(m, s, params_from_controls(params, c)))
+        if modes['velocity_cap_rule'] == 'limit_fast_ice':
+            vel = limited_velocity_process(vel, _fast_ice_limit(template_dir, config, backend))
+        return SolverBinding(vel, solver, seed, params)
+    if node_kind != DEFAULT_NODE_KIND:
+        raise NotImplementedError(f"node_kind={node_kind!r} is the FO head's seam node; backend {kind!r} carries only the default `custom_vjp` node. The MALI seam's forward-mode refusal is declared with its fork-cost receipt (seam_decision_record.md B1)")
+    if kind == 'service':
+        import numpy as np
+        from jaxmali.solver.mali import MALISolver
+        from jaxmali.solver.mali.head import convention_params_from_grid, thermal_velocity_process
+        from jaxmali.solver.mali.service import service_backend_from_env
+        solver = MALISolver(service_backend_from_env())
+        params = convention_params_from_grid(grid_path, thermal=thermal, rho_ice=rho_ice)
+        seed = None
+        if thermal:
+            vel = thermal_velocity_process(solver, params)
+            n_if = int(np.asarray(params['layer_thickness_fractions']).size) + 1
+            seed = (np.zeros((int(np.asarray(params['n_edges_on_cell']).size), n_if, 2)),)
+        else:
+            vel = velocity_process(lambda m, s, c: solver.solve(m, s, params))
+        return SolverBinding(vel, solver, seed, params)
+    if kind == 'sia':
+        from jaxmali.mesh.io import layer_fractions_from_grid
+        from jaxmali.parameterizations.extent import bed_topography_from_grid
+        from jaxmali.solver.sia import SIASolver, sia_geometry_from_grid
+        for opt, val in (('config_velocity_solver', getattr(config, 'velocity_solver', '')), ('config_flowParamA_calculation', getattr(config, 'flow_param_a_calculation', ''))):
+            if not val:
+                raise NotImplementedError(f"the SIA backend needs {opt}, which this case's Config does not carry. An empty value means the namelist did not say; there is no default, because the value decides the rheology")
+        solver = SIASolver(sia_geometry_from_grid(grid_path))
+        params = {'layer_thickness_fractions': layer_fractions_from_grid(grid_path), 'bed_topography': bed_topography_from_grid(grid_path), 'flow_param_a_calculation': config.flow_param_a_calculation, 'default_flow_param_a': config.default_flow_param_a, 'dynamic_thickness': config.dynamic_thickness, 'rho_ice': config.rho_ice, 'rho_ocean': config.rho_ocean, 'flow_law_exponent': config.flow_law_exponent}
+        return SolverBinding(velocity_process(lambda m, s, c: solver.solve(m, s, params)), solver, None, params)
+    raise NotImplementedError(f"backend must be None (identity), 'fo', 'service' or 'sia', got {kind!r}")

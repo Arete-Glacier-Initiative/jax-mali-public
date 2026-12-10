@@ -1,0 +1,55 @@
+! configs/smooth.jaxmali — THE SMOOTH CONFIGURATION.
+!
+! A selectable, measured configuration: at every site named here the declared variant is
+! requested, and the file ships only what passes the jump invariant
+!
+!     |jump_variant| <= |jump_hard|   AND   sign(jump_variant) == sign(jump_hard)
+!
+! measured per flipping cell at delta = 1e-8, two evaluations per arm per cell. A ramp may not
+! enlarge or invert the discontinuity it exists to remove; a site that fails stays hard here, and
+! the number that refused it is printed by the gate. The gate is
+! `tests/petsc/test_fo_smooth_config.py`, and it loads this file: the numbers below are its output.
+!
+! This is not the resolver's default set. What an absent file resolves to lives in
+! `core/config.py: FO_MODES`; this file is a configuration a run selects.
+
+! ---- MEASURED PASSING ------------------------------------------------------
+
+! The flotation and connectivity gating on the BMB laws. Jump invariant on ismip6
+! (mismipplus_2000m_bmbismip6_10y_gl), 5 crossing cells, 0 solves: enlarged 0/5, inverted 0/5,
+! ratio median 3.75e-09 (jump_hard ~5.5e+07 m3/yr).
+bmb_flotation_smoothing      = inherit
+
+! The berg and island removal. Jump invariant on the 8-cell chain fixture
+! (test_front_mass_contract.py), 0 solves: bergs enlarged 0/3, inverted 0/3, ratio median
+! 1.88e-09; islands 0/2, 1.44e-09 (cell 4 carries no jump and is excluded by the coverage
+! assert, not by a filter).
+front_maintenance_smoothing  = derived
+
+! The cut-element quadrature. Not a switch but a quadrature rule, so it carries no value jump to
+! enlarge (`value_jump='off_value_path'`, closed by entry identity). The gate reports its forward
+! jump for completeness.
+glp_smoothing                = cut
+
+! ---- MEASURED FAILING, HELD HARD -------------------------------------------
+
+! The marine-margin ramp. Refused: across the six-cell flip set on mismipplus 8 km it inverts the
+! sign on 4/6 and enlarges on 4/6, ratio median -0.4078 over [-4.1563, +1.1398]. Two carriers,
+! and the second binds: un-smoothed structural membership, and an uphill ramp whose width is the
+! step it straddles.
+dynamic_extent_smoothing     = none
+
+! The smooth calving-front sideset membership, held hard for a different reason: it is not
+! refusable but unreachable from a file. The weight needs a fixed lateral superset (on a
+! per-state pair set the sideset is rebuilt host-side at every state, so the membership carries
+! no crossing derivative however smooth the weight), and a superset is a caller's trajectory,
+! not configuration. Selecting 'derived' here raises unless the caller supplies one. The third
+! arm of test_fo_transient.py::test_the_composed_transient_runs_with_the_fo_variants_ON drives
+! it, forward and reverse: 18 (tri, side) pairs over 11 states, 180/180 weights fractional at the
+! crossing state.
+lateral_front_smoothing      = none
+
+! The softmin source selection. Held hard on the criterion alone (`scale_separated` flags it, and
+! a flagged site may not be selected), with its invariant still unmeasured: 4 of 5 staged bundles
+! are degenerate on this axis.
+marine_extension_smoothing   = none

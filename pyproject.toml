@@ -1,0 +1,245 @@
+[project]
+name = "jaxmali"
+version = "0.1.0"
+description = "Differentiable MALI: a JAX translation of the MPAS land-ice model"
+license = "Apache-2.0"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "jax>=0.4.35",
+    "numpy>=1.26",
+    "xarray>=2024.1",
+    "netcdf4>=1.6",
+    "optax>=0.2.8",
+    "petsc4py==3.25.4",
+    # the Albany deck's reader (albany_input.yaml)
+    "pyyaml>=6.0",
+    # the sparse graph, interpolation and nearest-neighbour routines the laws and readers use
+    "scipy>=1.13",
+]
+
+[project.urls]
+Homepage = "https://github.com/Arete-Glacier-Initiative/jax-mali-public"
+Repository = "https://github.com/Arete-Glacier-Initiative/jax-mali-public"
+
+[project.optional-dependencies]
+# Figures only, and not a core dependency: nothing in src/ or tests/ imports matplotlib, and a
+# differentiable-model package should not bring a plotting stack into every install.
+#   uv sync --extra viz
+viz = [
+    "matplotlib>=3.8",
+]
+# Running a script's `# %%` cells in an editor needs a Jupyter kernel. It is a separate extra
+# from `viz`, so a plotting install does not bring a kernel, a debugger and a message bus with it.
+# jupytext and nbclient regenerate a notebook from its `.py` source, which stays the source of
+# truth.
+#   uv sync --extra viz --extra nb
+nb = [
+    "ipykernel>=6.29",
+    "jupytext>=1.16",
+    "nbclient>=0.10",
+]
+# The CUDA wheels, an extra so that a CPU install does not resolve them: `jax[cuda12]` pulls the
+# CUDA PJRT plugin and the `nvidia-*` wheels, several GB.
+#   uv sync --extra gpu
+# jax picks the backend at runtime: with the plugin and a device present `jax.devices()` reports
+# cuda, and without them the same code runs on CPU. `JAX_PLATFORMS=cpu` pins the CPU on a GPU box,
+# so a CPU-against-GPU comparison is two runs of one tree. The version floor is the base one, so
+# this extra does not raise jax's floor for every install.
+gpu = [
+    "jax[cuda12]>=0.4.35",
+]
+# Reading a data source in place, for `jaxmali.data`: xarray reads an object in S3 through
+# fsspec/s3fs as a file, with h5netcdf as the engine for netCDF-4/HDF5. The core `netcdf4` wheel
+# cannot: its netCDF-C is built without the S3 SDK (`s3://…#mode=bytes` -> "Protocol s3 not
+# supported"), and its URL parser refuses a presigned query string ("Malformed URL"). A region of
+# an object is read in place, the chunks it touches and never a copy. An extra, not a core
+# dependency: the model, the solvers and the inversion read no source; only `jaxmali.data` does,
+# and it imports these lazily.
+#   uv sync --extra data
+# h5netcdf makes its HDF5 backend optional (h5py or pyfive) and installs neither, so h5py is named
+# here: without it `engine="h5netcdf"` raises "No module named 'h5py', backend not available".
+# tifffile reads GeoTIFF grids with their GeoKey georeferencing, pure Python over numpy.
+# fsspec serves an https object; s3fs is built on it.
+data = [
+    "fsspec>=2024.6",
+    "h5netcdf>=1.3",
+    "h5py>=3.10",
+    "s3fs>=2024.6",
+    "tifffile>=2024.1",
+]
+
+[dependency-groups]
+dev = [
+    "coverage>=7.6",
+    # the type check's hook: a version moves only in its own commit
+    "mypy==2.4.1",
+    # the hooks of .pre-commit-config.yaml; a version moves only in its own commit
+    "pre-commit==4.7.0",
+    "pytest>=8",
+    "pytest-xdist>=3.8.0",
+    # exact: several selected rules are preview rules, whose verdicts can change between releases
+    "ruff==0.15.22",
+    # scipy's types, for the type check: the stubs of the scipy the lock holds on Python 3.12
+    "scipy-stubs==1.18.0.1; python_version >= '3.12'",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jaxmali"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Default `pytest` runs the small rows; `-m fidelity` runs the gates against MALI and the FD gradient
+# gates (they need JAXMALI_REFERENCE_DIR); `-m petsc` runs rows with in-process FO solves.
+addopts = "-m 'not fidelity and not petsc'"
+markers = [
+    "fidelity: reads MALI reference data or builds a solver (marked by directory in tests/conftest.py)",
+    "petsc: runs in-process FO solves",
+    "timing: asserts a wall-clock measurement; valid only with nothing else on the machine",
+    "benchmark: requires MALI reference data",
+    "solver: requires a MALI/Albany build",
+    "gradient: a finite-difference gradient gate",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# E, F, I, W: pycodestyle, pyflakes, import order. The rest are the code standards: Google-style
+# docstrings on every public module, class and function (D, with D417), documented returns and raises
+# (DOC201, DOC501), annotations on every function (ANN), no commented-out code (ERA), no import of
+# another module's private name and no use of another object's private member (PLC2701, SLF001), no
+# method that never uses self (PLR6301), and pylint's default size limits but the argument counts:
+# complexity 10 (C901), 6 returns (PLR0911), 12 branches (PLR0912), 15 locals (PLR0914), 50
+# statements (PLR0915), 5 terms in one condition (PLR0916), 20 public methods (PLR0904), 5 nested
+# blocks (PLR1702). A function's arguments are not counted: a physics function takes the mesh, the
+# state, its fields and the configuration, and jax addresses arguments by position (vmap's
+# in_axes, jit's static_argnums, custom_vjp's nondiff_argnums). Preview rules are selected by
+# their codes.
+preview = true
+explicit-preview-rules = true
+select = [
+    "E", "F", "I", "W",
+    "D", "D417", "DOC201", "DOC501", "ANN", "ERA", "PLC2701", "SLF001", "PLR6301",
+    "C901", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702", "PLR0904",
+]
+# Four rules are held by rows of tests/unit/test_code_rules.py that read them as ruff does and
+# admit the case CLAUDE.md states, which ruff cannot read:
+# - E402 (an import at the module's top), by
+#   test_an_import_follows_only_imports_and_what_sets_what_it_reads: an import may also follow a
+#   call that sets what it reads (jax.config.update);
+# - PLC2701 (a private module or name), by test_only_a_library_s_private_module_is_imported and
+#   tests/unit/test_code_standards.py's test_no_module_imports_another_modules_private_name: a
+#   library's private module is imported where the library exports no route (jax._src, _thread);
+# - SLF001 (another object's private member), by
+#   test_a_private_member_the_tree_defines_is_used_only_by_its_object: a member the tree defines
+#   nowhere (a library's), and one of a module built from another commit's source, may be used;
+# - PLR6301 (a method that never uses self), by
+#   test_a_method_not_using_self_is_a_function_unless_a_subclass_override_uses_self:
+#   a method a subclass overrides with one that uses self stays a method.
+ignore = ["E402", "PLC2701", "SLF001", "PLR6301"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-locals = 15
+max-returns = 6
+max-branches = 12
+max-statements = 50
+max-bool-expr = 5
+max-nested-blocks = 5
+max-public-methods = 20
+
+[tool.ruff.lint.per-file-ignores]
+# The exception list: the files whose function size is deferred, each excepted from the size rules
+# alone (CLAUDE.md's size rule); every other check reads them. A file leaves it once its functions
+# are within the size rules.
+"src/jaxmali/inversion/run.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"src/jaxmali/runtime/run.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"src/jaxmali/solver/fo/assembly.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"src/jaxmali/solver/fo/head.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"src/jaxmali/solver/fo/solve.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"tests/petsc/test_fo_adjoint.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+"tests/petsc/test_fo_transient.py" = ["C901", "PLR0904", "PLR0911", "PLR0912", "PLR0914", "PLR0915", "PLR0916", "PLR1702"]
+
+# pylint runs in its own tool environment (pylint 4.1.5; the project's environment does not
+# carry it) with two checks alone: every parameter of a documented function named in its Args
+# section, no undocumented parameter accepted and no function name exempt (docparams'
+# missing-param-doc and missing-any-param-doc), and at most 3,000 lines per module (too-many-lines):
+# a module too long to read as one, while one long because it holds one coherent set passes. The
+# long modules, over the limit and whole, are checked without too-many-lines by a hook of their own
+# (.pre-commit-config.yaml), which also runs pylint on the rest:
+#     pre-commit run pylint --all-files
+[tool.pylint.main]
+load-plugins = ["pylint.extensions.docparams"]
+recursive = true
+# no statistics written to the home directory between runs
+persistent = false
+
+[tool.pylint."messages control"]
+disable = ["all"]
+enable = ["missing-param-doc", "missing-any-param-doc", "too-many-lines"]
+
+[tool.pylint.parameter_documentation]
+accept-no-param-doc = false
+default-docstring-type = "google"
+
+[tool.pylint.basic]
+no-docstring-rgx = "^$"
+
+[tool.pylint.format]
+max-module-lines = 3000
+
+[tool.mypy]
+# The type check, at mypy's defaults (CLAUDE.md, Annotations). A module is named as it
+# runs: src's by its package, and a test's, a tool's or an example's by its basename, which
+# pytest's prepend import mode gives it from its directory on sys.path. Each conftest is
+# checked alone (.pre-commit-config.yaml), since pytest imports each fresh as `conftest`.
+files = ["src", "examples", "tests", "tools"]
+exclude = ['(^|/)conftest\.py$']
+explicit_package_bases = true
+mypy_path = [
+    "src",
+    "examples",
+    "tests/baselines",
+    "tests/benchmarks",
+    "tests/gradient",
+    "tests/harness",
+    "tests/integration",
+    "tests/petsc",
+    "tests/unit",
+    "tools/mali_reference",
+]
+
+[[tool.mypy.overrides]]
+# a test module imported in package form (`tests.unit.x`) is a file already checked under its
+# basename, named twice: such an import is reported where it stands
+module = ["tests", "tests.*"]
+follow_imports = "error"
+
+[[tool.mypy.overrides]]
+# optax, fsspec, s3fs and PyYAML ship no type marker: their source is read for their types
+module = ["optax", "optax.*", "fsspec", "fsspec.*", "s3fs", "s3fs.*", "yaml", "yaml.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+# mpi4py is not a dependency (`jaxmali.runtime.petsc` reaches MPI through PETSc). petsc4py's stubs
+# import it for their communicator types, which read as unknown here as where petsc4py is
+# installed, since mypy reports nothing inside an installed package
+module = ["mpi4py", "mpi4py.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# mpas_tools is not a dependency: `tools/mali_reference/make_planar_grid.py` runs in COMPASS's
+# conda environment, which holds it
+module = ["mpas_tools", "mpas_tools.*"]
+ignore_missing_imports = true

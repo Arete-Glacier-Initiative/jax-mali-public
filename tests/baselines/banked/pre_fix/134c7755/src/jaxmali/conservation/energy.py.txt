@@ -1,0 +1,230 @@
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable
+import jax
+import jax.numpy as jnp
+from jaxmali.conservation.mass import DrainedBasalMassBalance, apply_mass_balance_layers, basal_mass_balance_after_advection, masked_surface_source
+from jaxmali.conservation.transport import advect_layers, column_sum, fct_advect, fct_layer_step, vertical_remap
+from jaxmali.core.state import ModelState, forcing_at
+from jaxmali.mesh.mesh import Mesh
+if TYPE_CHECKING:
+    from jaxmali.model import Process
+ICE_CONDUCTIVITY = 2.1
+LATENT_HEAT_ICE = 335000.0
+from jaxmali.core.constants import CP_ICE, GRAVITY, SECONDS_PER_YEAR
+KELVIN_TO_CELSIUS = 273.15
+OCEAN_FREEZING_SURFACE = -1.92
+OCEAN_FREEZING_DEPTH_DEPENDENCE = -0.000753
+from jaxmali.core.constants import ICE_MELTING_POINT_PRESSURE_DEPENDENCE as PMP_PRESSURE_DEPENDENCE
+
+def dsigma_terms(layer_center_sigma, layer_interface_sigma):
+    sc = jnp.asarray(layer_center_sigma)
+    si = jnp.asarray(layer_interface_sigma)
+    width = si[1:] - si[:-1]
+    above = jnp.concatenate([sc[:1] - si[:1], sc[1:] - sc[:-1]])
+    below = jnp.concatenate([sc[1:] - sc[:-1], si[-1:] - sc[-1:]])
+    return (1.0 / (width * above), 1.0 / (width * below))
+
+def _tridiag_solve(sub, diag, sup, rhs):
+
+    def fwd(carry, row):
+        c_prev, d_prev = carry
+        a, b, c, d = row
+        denom = b - a * c_prev
+        c_new = c / denom
+        d_new = (d - a * d_prev) / denom
+        return ((c_new, d_new), (c_new, d_new))
+    _, (c_p, d_p) = jax.lax.scan(fwd, (jnp.zeros(()), jnp.zeros(())), (sub, diag, sup, rhs))
+
+    def bwd(x_next, row):
+        c, d = row
+        x = d - c * x_next
+        return (x, x)
+    _, xs = jax.lax.scan(bwd, jnp.zeros(()), (c_p, d_p), reverse=True)
+    return xs
+
+@partial(jax.jit, static_argnames=())
+def vertical_temperature_solve(temperature, thickness, surface_air_temperature, heat_dissipation, basal_heat_flux, basal_friction_flux, basal_temperature, basal_water_thickness, floating_mask, *, layer_center_sigma, layer_interface_sigma, dt_seconds, rho_ice, rho_ocean, thermal_thickness):
+    sc = jnp.asarray(layer_center_sigma)
+    si = jnp.asarray(layer_interface_sigma)
+    d1, d2 = dsigma_terms(sc, si)
+    t = jnp.asarray(temperature) - KELVIN_TO_CELSIUS
+    airt = jnp.asarray(surface_air_temperature) - KELVIN_TO_CELSIUS
+    tb_prev = jnp.asarray(basal_temperature) - KELVIN_TO_CELSIUS
+    h = jnp.asarray(thickness)
+    q = jnp.asarray(heat_dissipation)
+    floating = jnp.asarray(floating_mask)
+    active = h > thermal_thickness
+    t_sfc = jnp.minimum(0.0, airt)
+    draft_depth = h * (rho_ice / rho_ocean)
+    tb_floating = OCEAN_FREEZING_SURFACE + OCEAN_FREEZING_DEPTH_DEPENDENCE * draft_depth
+    pmp_bed = -PMP_PRESSURE_DEPENDENCE * rho_ice * GRAVITY * h
+    tb_bc = jnp.where(floating, tb_floating, tb_prev)
+    factor = dt_seconds * ICE_CONDUCTIVITY / (rho_ice * CP_ICE) / jnp.maximum(h, 1e-30) ** 2
+
+    def column(t_col, q_col, t_sfc_c, tb_c, pmp_b, fac, is_floating, fric, geo, h_c):
+        sub_i = -fac * d1
+        sup_i = -fac * d2
+        diag_i = 1.0 - sub_i - sup_i
+        rhs_i = t_col + q_col * dt_seconds
+        dsigma_bot = 1.0 - sc[-1]
+        at_pmp = jnp.abs(tb_c - pmp_b) < 0.001
+        dirichlet = is_floating | at_pmp
+        bed_value = jnp.where(is_floating, tb_c, pmp_b)
+        flux_rhs = (fric + geo) * dsigma_bot * h_c / ICE_CONDUCTIVITY
+        sub_b = jnp.where(dirichlet, 0.0, -1.0)
+        rhs_b = jnp.where(dirichlet, bed_value, flux_rhs)
+        sub = jnp.concatenate([jnp.zeros(1), sub_i, sub_b[None]])
+        diag = jnp.concatenate([jnp.ones(1), diag_i, jnp.ones(1)])
+        sup = jnp.concatenate([jnp.zeros(1), sup_i, jnp.zeros(1)])
+        rhs = jnp.concatenate([t_sfc_c[None], rhs_i, rhs_b[None]])
+        return _tridiag_solve(sub, diag, sup, rhs)
+    solution = jax.vmap(column, in_axes=(1, 1, 0, 0, 0, 0, 0, 0, 0, 0), out_axes=1)(t, q, t_sfc, tb_bc, pmp_bed, factor, floating, basal_friction_flux, basal_heat_flux, h)
+    t_sfc_new = solution[0]
+    t_new = solution[1:-1]
+    tb_new = solution[-1]
+    h_cond = jnp.where(active, h, 1.0)
+    sfc_cond = -ICE_CONDUCTIVITY / h_cond * (t_new[0] - t_sfc_new) / sc[0]
+    bed_cond = -ICE_CONDUCTIVITY / h_cond * (tb_new - t_new[-1]) / (1.0 - sc[-1])
+    pmp_col = -PMP_PRESSURE_DEPENDENCE * rho_ice * GRAVITY * h[None, :] * sc[:, None]
+    layer_h = (si[1:] - si[:-1])[:, None] * h[None, :]
+    excess = jnp.maximum(t_new - pmp_col, 0.0)
+    drained = jnp.where(active[None, :], CP_ICE * excess * layer_h / (LATENT_HEAT_ICE * dt_seconds), 0.0)
+    t_new = jnp.minimum(t_new, pmp_col)
+    net = basal_friction_flux + basal_heat_flux + bed_cond
+    net = jnp.where(jnp.abs(net) < 1e-11, 0.0, net)
+    free = -net / (LATENT_HEAT_ICE * rho_ice)
+    supply = basal_water_thickness / jax.lax.optimization_barrier(jnp.full_like(basal_water_thickness, dt_seconds))
+    gbmb = jnp.where(free > 0.0, jnp.minimum(free, supply), free)
+    grounded = active & ~floating
+    gbmb = jnp.where(grounded, gbmb, 0.0)
+    prod = dt_seconds * gbmb
+    prod = jnp.where(prod == prod, prod, 0.0)
+    water_next = jnp.maximum(basal_water_thickness - prod, 0.0)
+    water = jnp.where(grounded, water_next, basal_water_thickness)
+    tb_new = jnp.where(grounded, jnp.minimum(tb_new, pmp_bed), tb_new)
+    backoff = grounded & (gbmb > 0.0) & (water == 0.0) & (tb_new >= pmp_bed)
+    tb_new = jnp.where(backoff, pmp_bed - 0.01, tb_new)
+    t_new = jnp.where(active[None, :], t_new, 0.0)
+    t_sfc_new = jnp.where(active, t_sfc_new, 0.0)
+    tb_new = jnp.where(active, tb_new, 0.0)
+    drained = jnp.where(active[None, :], drained, 0.0)
+    return {'temperature': t_new + KELVIN_TO_CELSIUS, 'surface_temperature': t_sfc_new + KELVIN_TO_CELSIUS, 'basal_temperature': tb_new + KELVIN_TO_CELSIUS, 'grounded_basal_mass_bal': gbmb * rho_ice, 'drained_internal_melt_rate': drained, 'basal_water_thickness': water, 'surface_conductive_flux': jnp.where(active, sfc_cond, 0.0), 'basal_conductive_flux': jnp.where(active, bed_cond, 0.0)}
+
+def temperature_process(*, surface_air_temperature, basal_heat_flux, layer_fractions, layer_velocity_fn: Callable[[Mesh, ModelState, Any, float], jax.Array], basal_friction_flux_fn: Callable[[Mesh, ModelState, Any], jax.Array] | None=None, heat_dissipation_fn: Callable[[Mesh, ModelState, Any], jax.Array] | None=None, floating_mask_fn: Callable[[Mesh, ModelState, Any], jax.Array] | None=None, calculate_bmb: bool=False, smb_fn: Callable[[Any], jax.Array] | None=None, shelf_bmb_fn: Callable[[Any, ModelState], jax.Array] | None=None, bed_topography: Any=None, dt_seconds_per_year: float=SECONDS_PER_YEAR, fct: Any=None) -> 'Process':
+    frac = jnp.asarray(layer_fractions)
+    sat_provider = surface_air_temperature if callable(surface_air_temperature) or hasattr(surface_air_temperature, 'clock_slot') or hasattr(surface_air_temperature, 'at_state') else None
+    air_t = None if sat_provider is not None else jnp.asarray(surface_air_temperature)
+    geo = jnp.asarray(basal_heat_flux)
+    n_levels = frac.shape[0]
+    si = jnp.concatenate([jnp.zeros(1), jnp.cumsum(frac)])
+    sc = 0.5 * (si[:-1] + si[1:])
+
+    def column(mesh, config, state, controls, dt, t):
+        if state.T is None:
+            raise ValueError('temperature_process composed without T in the state — build state0 with T when config_thermal_solver is prognostic')
+        air = air_t if sat_provider is None else forcing_at(state, sat_provider, t)
+        zeros_l = jnp.zeros((n_levels, mesh.n_cells))
+        zeros_c = jnp.zeros(mesh.n_cells)
+        dissip = heat_dissipation_fn(mesh, state, controls) if heat_dissipation_fn else zeros_l
+        fric = basal_friction_flux_fn(mesh, state, controls) if basal_friction_flux_fn else zeros_c
+        floating = floating_mask_fn(mesh, state, controls) if floating_mask_fn else jnp.zeros(mesh.n_cells, dtype=bool)
+        basal_t = state.basal_T if state.basal_T is not None else state.T[-1]
+        basal_w = state.basal_water if state.basal_water is not None else zeros_c
+        out = vertical_temperature_solve(temperature=state.T, thickness=state.H, surface_air_temperature=air, heat_dissipation=dissip, basal_heat_flux=geo, basal_friction_flux=fric, basal_temperature=basal_t, basal_water_thickness=basal_w, floating_mask=floating, layer_center_sigma=sc, layer_interface_sigma=si, dt_seconds=dt * dt_seconds_per_year, rho_ice=config.rho_ice, rho_ocean=config.rho_ocean, thermal_thickness=config.thermal_thickness)
+        return (out, air)
+
+    def surface_sources(mesh, config, state, controls, t, out):
+        if smb_fn is None:
+            return None
+        sfc = forcing_at(state, smb_fn, t)
+        if bed_topography is not None:
+            sfc = masked_surface_source(sfc, state.H, bed_topography, config)
+        bas = jnp.zeros(mesh.n_cells)
+        if calculate_bmb:
+            undrained = bas + out['grounded_basal_mass_bal'] / config.rho_ice * dt_seconds_per_year
+            bas = bas + (out['grounded_basal_mass_bal'] - jnp.sum(out['drained_internal_melt_rate'], axis=0)) / config.rho_ice * dt_seconds_per_year
+        if shelf_bmb_fn is not None:
+            shelf = shelf_bmb_fn(t, state)
+            bas = bas + shelf
+            if calculate_bmb:
+                undrained = undrained + shelf
+        if calculate_bmb:
+            return (sfc, DrainedBasalMassBalance(drained=bas, undrained=undrained))
+        return (sfc, bas)
+
+    def layered_stage(mesh, config, state, controls, dt, t, temperature, col, step_sources=None):
+        out, air = col
+        u_layers = layer_velocity_fn(mesh, state, controls, t)
+        h_layers = frac[:, None] * state.H[None, :]
+        if fct is None:
+            h_adv, t_adv = advect_layers(mesh, h_layers, u_layers, temperature[None], dt)
+        else:
+            h_adv, edge_flux, (high, second) = fct_layer_step(mesh, fct, state, h_layers, u_layers, dt)
+            t_fct, _, _ = fct_advect(mesh, fct.geometry, temperature, h_layers, edge_flux, dt, high=high, second=second, coef_3rd_order=fct.coef_3rd_order)
+            t_adv = t_fct[None]
+        if smb_fn is not None:
+            sfc, bas = surface_sources(mesh, config, state, controls, t, out) if step_sources is None else step_sources
+            bas = basal_mass_balance_after_advection(bas, column_sum(h_adv), config)
+            h_adv, t_adv = apply_mass_balance_layers(h_adv, t_adv, sfc, bas, jnp.minimum(air, KELVIN_TO_CELSIUS + 0.0)[None, :], out['basal_temperature'][None, :], dt, negative_layer_rule=config.negative_layer_rule)
+        _, t_new = vertical_remap(h_adv, t_adv, layer_fractions=frac)
+        return t_new[0]
+
+    def finish(mesh, config, state, controls, dt, t, col, t_new):
+        out, _air = col
+        updates = dict(T=t_new)
+        if state.basal_T is not None:
+            updates['basal_T'] = out['basal_temperature']
+        if state.basal_water is not None:
+            updates['basal_water'] = out['basal_water_thickness']
+        if calculate_bmb:
+            melt = (out['grounded_basal_mass_bal'] - jnp.sum(out['drained_internal_melt_rate'], axis=0)) / config.rho_ice
+            updates['thermal_bmb'] = melt * dt_seconds_per_year
+            updates['thermal_bmb_undrained'] = out['grounded_basal_mass_bal'] / config.rho_ice * dt_seconds_per_year
+        return state.with_(**updates)
+
+    def process(mesh, config, state, controls, dt, t):
+        col = column(mesh, config, state, controls, dt, t)
+        t_new = layered_stage(mesh, config, state, controls, dt, t, col[0]['temperature'], col)
+        return finish(mesh, config, state, controls, dt, t, col, t_new)
+    process.column = column
+    process.surface_sources = surface_sources
+    process.layered_stage = layered_stage
+    process.finish = finish
+    process.applies_at_init = False
+    process.conservation_position = 0
+    return process
+
+def thermal_fields_from_grid(grid_path: str) -> dict:
+    import netCDF4
+    import numpy as np
+    with netCDF4.Dataset(grid_path) as ds:
+        return dict(layer_fractions=np.asarray(ds['layerThicknessFractions'][:]).squeeze().astype(np.float64) if 'layerThicknessFractions' in ds.variables else None, surface_air_temperature=np.asarray(ds['surfaceAirTemperature'][:]).squeeze().astype(np.float64), basal_heat_flux=np.asarray(ds['basalHeatFlux'][:]).squeeze().astype(np.float64), temperature=np.asarray(ds['temperature'][:]).squeeze().astype(np.float64).T, basal_water=np.asarray(ds['basalWaterThickness'][:]).squeeze().astype(np.float64) if 'basalWaterThickness' in ds.variables else None, basal_T=np.asarray(ds['basalTemperature'][:]).squeeze().astype(np.float64) if 'basalTemperature' in ds.variables else None)
+
+def temperature_process_from_config(mesh: Mesh, config: Any, *, thermal: 'dict[str, Any] | None', smb_fn: Any=None, shelf_bmb_fn: Any=None, bed_topography: Any=None) -> 'Any | None':
+    if config.thermal_solver == 'none':
+        return None
+    if config.thermal_solver != 'temperature':
+        raise NotImplementedError(f"config_thermal_solver = {config.thermal_solver!r} is not served (the prognostic loop steps 'temperature'; 'enthalpy' is unbuilt)")
+    if thermal is None:
+        raise NotImplementedError("config_thermal_solver = 'temperature': supply the thermal field/provider kwargs — composing without them would silently hold T fixed while MALI steps it")
+    if config.smb_source == 'file' and smb_fn is None:
+        raise NotImplementedError("config_thermal_solver = 'temperature' with config_smb_source = 'file': supply smb_fn. MALI applies the mass balance to the LAYERED TRACER between advection and the sigma remap (mpas_li_advection.F:617, body :960-1092), so new ice enters at min(surfaceAirTemperature, 0 degC) rather than at the temperature of the ice already there. Composing without the source would silently skip it — measured cost on hist_08: +0.004 K/yr of interior warming, +1.82 % on velocity by year 11")
+    if 'calculate_bmb' in thermal:
+        raise ValueError('thermal must not carry calculate_bmb — the CONFIG owns it (config_thermal_calculate_bmb), and a dict override could silently disagree with the namelist')
+    th = dict(thermal)
+    if getattr(config, 'tracer_advection', 'none') == 'fct':
+        if th.get('fct') is None:
+            raise NotImplementedError("config_tracer_advection = 'fct': supply fct in thermal (transport.fct_scheme_from_config)")
+    elif th.get('fct') is not None:
+        raise ValueError(f'thermal carries fct under config_tracer_advection = {config.tracer_advection!r}')
+    for field, option, source, value in (('surface_air_temperature', 'config_surface_air_temperature_source', config.surface_air_temperature_source, config.surface_air_temperature_value), ('basal_heat_flux', 'config_basal_heat_flux_source', config.basal_heat_flux_source, config.basal_heat_flux_value)):
+        if source == 'file':
+            if field not in th:
+                raise NotImplementedError(f"{option} = 'file': supply {field} in thermal — composing without the field would silently run a boundary condition the namelist says comes from a file")
+        elif source == 'constant':
+            if field in th:
+                raise ValueError(f"thermal must not carry {field} while {option} = 'constant' — the config's value owns the field there")
+            th[field] = jnp.full(mesh.n_cells, value)
+        else:
+            raise NotImplementedError(f"{option} = {source!r} is not served ('lapse' is unbuilt; 'file' and 'constant' are)")
+    return temperature_process(calculate_bmb=bool(config.thermal_calculate_bmb), smb_fn=smb_fn, shelf_bmb_fn=shelf_bmb_fn, bed_topography=bed_topography, **th)

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+.DS_Store
+# local reference data for benchmarks
+reference_data/
+# claude code: worktrees are created INSIDE the repo, and per-machine session settings
+.claude/worktrees/
+.claude/settings.local.json

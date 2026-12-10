@@ -1,0 +1,475 @@
+from __future__ import annotations
+import dataclasses
+from typing import Any, Callable, Mapping
+import numpy as np
+from jaxmali.core.constants import SECONDS_PER_YEAR
+SCYR = SECONDS_PER_YEAR
+
+@dataclasses.dataclass
+class Statics:
+    config: Any
+    area_cell: np.ndarray
+    dv_edge: np.ndarray
+    cells_on_edge: np.ndarray
+    bed: np.ndarray
+    layer_fractions: np.ndarray
+    mask_adjacency: Any
+    initial_extent: np.ndarray
+    edge_projection: Any
+    grid_field: Callable[[str], 'np.ndarray | None']
+    region_cell_masks: 'np.ndarray | None' = None
+    cell_proc_id: 'np.ndarray | None' = None
+    options: dict = dataclasses.field(default_factory=dict)
+    input_field: Callable[[str], Any] = lambda name: None
+    forcing_record: Callable[[str, float], np.ndarray] = lambda name, t_s: None
+    start_time: str = ''
+    calves: str = 'none'
+    edge_file_map: 'np.ndarray | None' = None
+
+@dataclasses.dataclass
+class Record:
+    t_s: float
+    xtime: str
+    deltat_s: float
+    state: Mapping[str, np.ndarray]
+    u_cells: 'np.ndarray | None'
+    books: 'Mapping[str, np.ndarray] | None'
+    prev_H: 'np.ndarray | None' = None
+    cfl_s: 'float | None' = None
+    startup: bool = False
+    solved_H: 'np.ndarray | None' = None
+    _cache: dict = dataclasses.field(default_factory=dict)
+
+def _masks(st: Statics, h: np.ndarray, rec: Record, key: str) -> tuple:
+    if key not in rec._cache:
+        import jax.numpy as jnp
+        from jaxmali.parameterizations.extent import mali_masks
+        c = st.config
+        cm, vm, em = mali_masks(st.mask_adjacency, jnp.asarray(h), jnp.asarray(st.bed), rho_ice=c.rho_ice, rho_ocean=c.rho_ocean, sea_level=c.sea_level, dynamic_thickness=c.dynamic_thickness, initial_extent=jnp.asarray(st.initial_extent), fed_tip=c.fed_tip_rule == 'ceiling')
+        rec._cache[key] = (np.asarray(cm), np.asarray(vm), np.asarray(em))
+    return rec._cache[key]
+
+def _bits():
+    from jaxmali.parameterizations.extent import MASK_FLOATING, MASK_GROUNDING_LINE, MASK_ICE
+    return (MASK_ICE, MASK_FLOATING, MASK_GROUNDING_LINE)
+
+def _grounded(cm: np.ndarray) -> np.ndarray:
+    ice, floating, _ = _bits()
+    return (cm & ice != 0) & (cm & floating == 0)
+
+def _floating(cm: np.ndarray) -> np.ndarray:
+    ice, floating, _ = _bits()
+    return (cm & ice != 0) & (cm & floating != 0)
+
+def _book(rec: Record, name: str) -> np.ndarray:
+    if rec.books is None or name not in rec.books:
+        raise KeyError(f'the record carries no step book {name!r} (ModelState.diagnostics)')
+    return np.asarray(rec.books[name], np.float64)
+
+def _vel(rec: Record) -> np.ndarray:
+    if rec.u_cells is None:
+        raise KeyError("the record carries no velocity (MALI's solve on its state)")
+    return np.asarray(rec.u_cells, np.float64) / SCYR
+
+def _scalar(v: float) -> np.ndarray:
+    return np.asarray(v, np.float64)
+
+def _xtime(st: Statics, rec: Record) -> str:
+    return rec.xtime
+
+def _days(st: Statics, rec: Record) -> np.ndarray:
+    return _scalar(rec.t_s / 86400.0)
+
+def _deltat(st: Statics, rec: Record) -> np.ndarray:
+    return _scalar(rec.deltat_s)
+
+def _acfl(st: Statics, rec: Record) -> np.ndarray:
+    return _scalar(0.0 if rec.startup or rec.cfl_s is None else rec.cfl_s)
+
+def _dcfl(st: Statics, rec: Record) -> np.ndarray:
+    return _scalar(0.0 if rec.startup else 100000000000.0)
+
+def _albany_error(st: Statics, rec: Record) -> np.ndarray:
+    return np.asarray(0, np.int32)
+
+def _thickness(st: Statics, rec: Record) -> np.ndarray:
+    return np.asarray(rec.state['H'], np.float64)
+
+def _bed(st: Statics, rec: Record) -> np.ndarray:
+    return np.asarray(st.bed, np.float64)
+
+def _lower(st: Statics, rec: Record) -> np.ndarray:
+    import jax.numpy as jnp
+    from jaxmali.parameterizations.extent import lower_surface
+    c = st.config
+    return np.asarray(lower_surface(jnp.asarray(rec.state['H']), jnp.asarray(st.bed), rho_ice=c.rho_ice, rho_ocean=c.rho_ocean, sea_level=c.sea_level))
+
+def _upper(st: Statics, rec: Record) -> np.ndarray:
+    return _lower(st, rec) + _thickness(st, rec)
+
+def _cell_mask(st: Statics, rec: Record) -> np.ndarray:
+    return _masks(st, rec.state['H'], rec, 'end')[0].astype(np.int32)
+
+def _vertex_mask(st: Statics, rec: Record) -> np.ndarray:
+    return _masks(st, rec.state['H'], rec, 'end')[1].astype(np.int32)
+
+def _ux(st: Statics, rec: Record) -> np.ndarray:
+    return _vel(rec)[..., 0]
+
+def _uy(st: Statics, rec: Record) -> np.ndarray:
+    return _vel(rec)[..., 1]
+
+def _surface_speed(st: Statics, rec: Record) -> np.ndarray:
+    u = _vel(rec)
+    return np.sqrt(u[:, 0, 0] ** 2 + u[:, 0, 1] ** 2)
+
+def basal_speed(st: Statics, rec: Record) -> np.ndarray:
+    u = _vel(rec)
+    return np.sqrt(u[:, -1, 0] ** 2 + u[:, -1, 1] ** 2)
+
+def _velmean(component: int) -> Callable[[Statics, Record], np.ndarray]:
+
+    def f(st: Statics, rec: Record) -> np.ndarray:
+        from jaxmali.solver.mali.output import sigma_depth_average
+        return sigma_depth_average(_vel(rec)[..., component], st.layer_fractions)
+    return f
+
+def _normal_velocity(st: Statics, rec: Record) -> np.ndarray:
+    import jax.numpy as jnp
+    from jaxmali.mesh.fem import apply_edge_projection
+    from jaxmali.parameterizations.extent import MASK_DYNAMIC_ICE, uphill_margin_edges
+    u = _vel(rec)
+    nv = np.asarray(apply_edge_projection(st.edge_projection, u[..., 0], u[..., 1]))
+    h = rec.state['H'] if rec.solved_H is None else rec.solved_H
+    cm, _vm, em = _masks(st, h, rec, 'end' if rec.solved_H is None else 'solved')
+    c = st.config
+    uphill = np.asarray(uphill_margin_edges(st.mask_adjacency, jnp.asarray(h), jnp.asarray(st.bed), jnp.asarray(cm), jnp.asarray(em), rho_ice=c.rho_ice, rho_ocean=c.rho_ocean, sea_level=c.sea_level)).astype(bool)
+    keep = (em & MASK_DYNAMIC_ICE != 0) & ~uphill
+    return np.where(keep[:, None], nv, 0.0)
+
+def beta_solve(st: Statics, rec: Record) -> np.ndarray:
+    b = rec.state.get('betaSolve')
+    if b is None:
+        raise KeyError('betaSolve: the solve at this state exported none (FOBackend.beta_exports)')
+    return np.asarray(b, np.float64)
+
+def _surface_temperature(st: Statics, rec: Record) -> np.ndarray:
+    if rec.startup or rec.books is None:
+        return np.full(st.area_cell.size, 273.15)
+    return _book(rec, 'surfaceTemperature')
+
+def _basal_temperature(st: Statics, rec: Record) -> np.ndarray:
+    return np.asarray(rec.state['basal_T'], np.float64)
+
+def _static(name: str) -> Callable[[Statics, Record], np.ndarray]:
+
+    def f(st: Statics, rec: Record) -> np.ndarray:
+        v = st.grid_field(name)
+        if v is None:
+            raise KeyError(f"{name}: not in the case's input grid")
+        return np.asarray(v)
+    return f
+
+def _damage(st: Statics, rec: Record) -> np.ndarray:
+    if rec.books is not None and 'damage' in rec.books:
+        return _book(rec, 'damage')
+    if st.options.get('config_calculate_damage', False):
+        return _evolved(rec, 'damage')
+    return np.asarray(st.grid_field('damage'), np.float64)
+
+def _evolved(rec: Record, key: str) -> np.ndarray:
+    v = rec.state.get(key)
+    if v is None:
+        raise KeyError(f"{key}: config_calculate_damage evolves it, and this record's state carries none (RunWriter.open opens it where a stream reads it)")
+    return np.asarray(v, np.float64)
+
+def _damage_max(st: Statics, rec: Record) -> np.ndarray:
+    if st.options.get('config_calculate_damage', False):
+        return _evolved(rec, 'damage_max')
+    return np.asarray(st.input_field('damageMax'), np.float64)
+
+def _von_mises(st: Statics, rec: Record) -> np.ndarray:
+    if st.calves in ('von_Mises_stress', 'damagecalving'):
+        raise NotImplementedError(f'vonMisesStress under config_calving = {st.calves!r}')
+    return np.zeros_like(st.area_cell)
+
+def _kg_per_m2_s(rate_m_per_yr: np.ndarray, st: Statics) -> np.ndarray:
+    return rate_m_per_yr * st.config.rho_ice / SCYR
+
+def _prev_mask(st: Statics, rec: Record) -> np.ndarray:
+    return _masks(st, _book(rec, 'thicknessBeforeContinuity'), rec, 'prev')[0]
+
+def _smb_applied(st: Statics, rec: Record) -> np.ndarray:
+    return _kg_per_m2_s(_book(rec, 'sfcMassBalApplied'), st)
+
+def grounded_smb_applied(st: Statics, rec: Record) -> np.ndarray:
+    keep = _grounded(_prev_mask(st, rec)) | (st.bed > st.config.sea_level)
+    return np.where(keep, _smb_applied(st, rec), 0.0)
+
+def _bmb_applied(st: Statics, rec: Record) -> np.ndarray:
+    return _kg_per_m2_s(_book(rec, 'basalMassBalApplied'), st)
+
+def _grounded_bmb(st: Statics, rec: Record) -> np.ndarray:
+    return np.where(_grounded(_prev_mask(st, rec)), _bmb_applied(st, rec), 0.0)
+
+def _floating_bmb(st: Statics, rec: Record) -> np.ndarray:
+    return np.where(_floating(_prev_mask(st, rec)), _bmb_applied(st, rec), 0.0)
+
+def _calving(st: Statics, rec: Record) -> np.ndarray:
+    return _book(rec, 'calvingThickness')
+
+def _calving_threshold(st: Statics, rec: Record) -> np.ndarray:
+    if rec.books is not None and 'calvingThicknessFromThreshold' in rec.books:
+        return _book(rec, 'calvingThicknessFromThreshold')
+    return np.zeros_like(st.area_cell)
+
+def _calving_velocity(st: Statics, rec: Record) -> np.ndarray:
+    if rec.books is not None and 'calvingVelocity' in rec.books:
+        return _book(rec, 'calvingVelocity')
+    return np.zeros_like(st.area_cell)
+
+def _face_melt(st: Statics, rec: Record) -> np.ndarray:
+    if rec.books is not None and 'faceMeltingThickness' in rec.books:
+        return _book(rec, 'faceMeltingThickness')
+    return np.zeros_like(st.area_cell)
+
+def _on_file_edges(st: Statics, v: np.ndarray) -> np.ndarray:
+    n_file = st.dv_edge.size
+    if v.shape[0] == n_file:
+        return v
+    if st.edge_file_map is None or st.edge_file_map.size != v.shape[0]:
+        raise ValueError(f"an edge book of {v.shape[0]} edges against the file's {n_file}, and no map")
+    out = np.zeros((n_file,) + v.shape[1:], v.dtype)
+    out[st.edge_file_map] = v
+    return out
+
+def grounding_line_flux(st: Statics, rec: Record) -> tuple:
+    if 'glf' in rec._cache:
+        return rec._cache['glf']
+    h_after = _book(rec, 'thicknessAfterContinuity')
+    cm, _vm, em = _masks(st, h_after, rec, 'after')
+    _, _, gl_bit = _bits()
+    flux = _on_file_edges(st, _book(rec, 'layerThicknessEdgeFluxSum')) / SCYR
+    coe = st.cells_on_edge
+    n = st.area_cell.size
+    cm_pad = np.concatenate([cm, [0]])
+    gl = em & gl_bit != 0
+    first_grounded = _grounded(cm_pad[np.minimum(coe[:, 0], n)])
+    sign = np.where(first_grounded, 1.0, -1.0)
+    grounded_cell = np.where(first_grounded, coe[:, 0], coe[:, 1])
+    f_edge = np.where(gl, sign * flux, 0.0)
+    on_cells = np.zeros(n + 1)
+    idx = np.flatnonzero(gl)
+    gc = grounded_cell[idx]
+    h_pad = np.concatenate([h_after, [1.0]])
+    np.add.at(on_cells, gc, f_edge[idx] / h_pad[gc] * st.config.rho_ice)
+    rec._cache['glf'] = (f_edge, on_cells[:n])
+    return rec._cache['glf']
+
+def grounded_to_floating(st: Statics, rec: Record) -> np.ndarray:
+    prev = _prev_mask(st, rec)
+    h_after = _book(rec, 'thicknessAfterContinuity')
+    new = _masks(st, h_after, rec, 'after')[0]
+    return np.where(_grounded(prev) & _floating(new), h_after, np.where(_floating(prev) & _grounded(new), -h_after, 0.0))
+
+def _dhdt(st: Statics, rec: Record) -> np.ndarray:
+    if rec.prev_H is None:
+        return np.zeros_like(st.area_cell)
+    return (_thickness(st, rec) - np.asarray(rec.prev_H)) / rec.deltat_s * SCYR
+
+def _cell_proc_id(st: Statics, rec: Record) -> np.ndarray:
+    if st.cell_proc_id is None:
+        raise KeyError("cellProcID: the case carries no graph.info.part.<np> for the run's np")
+    return np.asarray(st.cell_proc_id, np.int32)
+
+def _sim_start(st: Statics, rec: Record) -> str:
+    return st.start_time
+INPUT_CARRIED = ('waterFrac', 'basalHeatFlux', 'stiffnessFactor', 'muFriction', 'dirichletVelocityMask', 'beta', 'calvingCFLdt', 'eigencalvingParameter', 'groundedVonMisesThresholdStress', 'floatingVonMisesThresholdStress', 'calvingStrainRateScaling', 'crevasseWaterDepth', 'calvingMask', 'upliftRate', 'effectivePressure', 'passiveTracer2d', 'calvingVelocityData', 'regionCellMasks', 'regionEdgeMasks', 'ismip6shelfMelt_basin', 'ismip6shelfMelt_gamma0', 'ismip6shelfMelt_deltaT', 'ismip6shelfMelt_zOcean', 'ismip6shelfMelt_offset', 'ismip6shelfMelt_zBndsOcean', 'ismip6_2dThermalForcing', 'ismip6RunoffPrevious', 'ismip6_2dThermalForcingPrevious', 'ismip6RunoffCurrent', 'ismip6_2dThermalForcingCurrent', 'forcingTimeStamp')
+_CARRIED_IF = {'upliftRate': ('config_uplift_method', ('none', '')), 'effectivePressure': ('config_SGH', (False,)), 'calvingCFLdt': ('config_calving', ('none', 'crevasse_depth', 'thickness_threshold', 'floating')), 'ismip6RunoffPrevious': ('config_calving', ('none', 'crevasse_depth')), 'ismip6RunoffCurrent': ('config_calving', ('none', 'crevasse_depth')), 'ismip6_2dThermalForcingPrevious': ('config_calving', ('none', 'crevasse_depth')), 'ismip6_2dThermalForcingCurrent': ('config_calving', ('none', 'crevasse_depth')), 'forcingTimeStamp': ('config_calving', ('none', 'crevasse_depth')), 'ismip6_2dThermalForcing': ('config_use_3d_thermal_forcing_for_face_melt', (True,))}
+
+def _carried(name: str) -> Callable[[Statics, Record], Any]:
+
+    def f(st: Statics, rec: Record) -> Any:
+        rule = _CARRIED_IF.get(name)
+        if rule is not None:
+            opt, ok = rule
+            v = st.options.get(opt, ok[0])
+            v = v.strip('\'" ') if isinstance(v, str) else v
+            if v not in ok:
+                raise NotImplementedError(f'{name}: carried from the input only under {opt} in {ok}')
+        v = st.input_field(name)
+        if name == 'passiveTracer2d' and v is not None and np.any(np.asarray(v) != 0):
+            raise NotImplementedError('passiveTracer2d: a nonzero input tracer is advected by MALI')
+        return v
+    return f
+
+def _in_force(name: str) -> Callable[[Statics, Record], np.ndarray]:
+
+    def f(st: Statics, rec: Record) -> np.ndarray:
+        return st.forcing_record(name, rec.t_s)
+    return f
+
+def _temperature(st: Statics, rec: Record) -> np.ndarray:
+    return np.ascontiguousarray(np.asarray(rec.state['T'], np.float64).T)
+
+def _basal_water(st: Statics, rec: Record) -> np.ndarray:
+    v = rec.state.get('basal_water')
+    if v is None:
+        raise KeyError('basalWaterThickness: the run carries no basal water (ModelState.basal_water)')
+    return np.asarray(v, np.float64)
+
+def _solve_field(key: str, transpose: bool=False) -> Callable[[Statics, Record], np.ndarray]:
+
+    def f(st: Statics, rec: Record) -> np.ndarray:
+        v = rec.state.get(key)
+        if v is None:
+            raise KeyError(f'{key}: the solve at this state carried none')
+        v = np.asarray(v, np.float64)
+        return np.ascontiguousarray(v.T) if transpose else v
+    return f
+
+def _floating_bmb_law(st: Statics, rec: Record) -> np.ndarray:
+    if rec.books is None or 'floatingBasalMassBal' not in rec.books:
+        return st.input_field('floatingBasalMassBal')
+    return _book(rec, 'floatingBasalMassBal')
+PROVIDERS: dict[str, tuple[Callable, tuple[str, ...]]] = {'xtime': (_xtime, ()), 'simulationStartTime': (_sim_start, ()), 'daysSinceStart': (_days, ()), 'deltat': (_deltat, ()), 'allowableDtACFL': (_acfl, ()), 'allowableDtDCFL': (_dcfl, ()), 'albanyVelocityError': (_albany_error, ()), 'thickness': (_thickness, ()), 'bedTopography': (_bed, ()), 'lowerSurface': (_lower, ()), 'upperSurface': (_upper, ()), 'cellMask': (_cell_mask, ()), 'vertexMask': (_vertex_mask, ()), 'uReconstructX': (_ux, ('velocity',)), 'uReconstructY': (_uy, ('velocity',)), 'surfaceSpeed': (_surface_speed, ('velocity',)), 'xvelmean': (_velmean(0), ('velocity',)), 'yvelmean': (_velmean(1), ('velocity',)), 'normalVelocity': (_normal_velocity, ('velocity',)), 'surfaceTemperature': (_surface_temperature, ('surfaceTemperature',)), 'basalTemperature': (_basal_temperature, ()), 'damage': (_damage, ()), 'damageMax': (_damage_max, ()), 'vonMisesStress': (_von_mises, ()), 'betaSolve': (beta_solve, ('velocity',)), 'sfcMassBalApplied': (_smb_applied, ('sfcMassBalApplied', 'thicknessBeforeContinuity')), 'groundedBasalMassBalApplied': (_grounded_bmb, ('basalMassBalApplied', 'thicknessBeforeContinuity')), 'floatingBasalMassBalApplied': (_floating_bmb, ('basalMassBalApplied', 'thicknessBeforeContinuity')), 'calvingThickness': (_calving, ('calvingThickness',)), 'calvingThicknessFromThreshold': (_calving_threshold, ()), 'calvingVelocity': (_calving_velocity, ('calvingVelocity',)), 'fluxAcrossGroundingLineOnCells': (lambda st, rec: grounding_line_flux(st, rec)[1], ('layerThicknessEdgeFluxSum', 'thicknessAfterContinuity')), 'dHdt': (_dhdt, ()), 'cellProcID': (_cell_proc_id, ()), 'temperature': (_temperature, ()), 'basalWaterThickness': (_basal_water, ()), 'heatDissipation': (_solve_field('heat_dissipation', transpose=True), ('velocity',)), 'basalFrictionFlux': (_solve_field('basal_friction_flux'), ('velocity',)), 'floatingBasalMassBal': (_floating_bmb_law, ('floatingBasalMassBal',)), 'sfcMassBal': (_in_force('sfcMassBal'), ()), 'surfaceAirTemperature': (_in_force('surfaceAirTemperature'), ()), 'ismip6shelfMelt_3dThermalForcing': (_in_force('ismip6shelfMelt_3dThermalForcing'), ()), 'ismip6Runoff': (_in_force('ismip6Runoff'), ()), **{n: (_carried(n), ()) for n in INPUT_CARRIED}}
+
+def flat_options(raw: Mapping) -> dict:
+    out: dict = {}
+    for k, v in raw.items():
+        key = k[1] if isinstance(k, tuple) else k
+        t = str(v).strip()
+        if t.lower() in ('.true.', 'true', 't'):
+            out[key] = True
+        elif t.lower() in ('.false.', 'false', 'f'):
+            out[key] = False
+        elif t[:1] in ("'", '"'):
+            out[key] = t.strip('\'"')
+        else:
+            try:
+                out[key] = float(t.replace('d', 'e').replace('D', 'e'))
+            except ValueError:
+                out[key] = t
+    return out
+
+def statics_from_case(case_dir: str, config: Any, *, initial_thickness: np.ndarray, n_ranks: 'int | None'=None) -> Statics:
+    import os
+    import netCDF4
+    from jaxmali.core.config import namelist_options, streams_from_template
+    from jaxmali.forcing.streams import ForcingStream, field_series
+    from jaxmali.mesh.io import edge_projection_from_file, file_edge_map
+    from jaxmali.parameterizations.extent import load_mask_adjacency
+    from jaxmali.solver.mali import registry
+    grid_path = os.path.join(case_dir, 'landice_grid.nc')
+    inputs = streams_from_template(case_dir)['__forcing_streams__']
+    options = flat_options(namelist_options(open(os.path.join(case_dir, 'namelist.landice')).read()))
+    sizes: dict = {'StrLen': 64}
+    files = [s.path for s in inputs if os.path.exists(s.path)]
+    for p in [grid_path] + files:
+        with netCDF4.Dataset(p) as d:
+            for k, dim in d.dimensions.items():
+                if k != 'Time':
+                    sizes.setdefault(k, len(dim))
+
+    def read(path: str, name: str) -> np.ndarray:
+        with netCDF4.Dataset(path) as d:
+            d.set_auto_mask(False)
+            v = d[name]
+            a = np.asarray(v[0] if v.dimensions and v.dimensions[0] == 'Time' else v[:])
+            return a
+    cache: dict = {}
+
+    def input_field(name: str) -> Any:
+        if name in cache:
+            return cache[name]
+        for p in [grid_path] + files:
+            with netCDF4.Dataset(p) as d:
+                has = name in d.variables
+            if has:
+                cache[name] = read(p, name)
+                return cache[name]
+        v = registry.variable(name)
+        shape = tuple((sizes[d] for d in v['dimensions'] if d not in ('Time', 'StrLen')))
+        dv = v['default_value']
+        if v['type'] == 'text':
+            cache[name] = '' if dv is None else str(dv)
+        else:
+            fill = 0 if dv is None else float(dv)
+            cache[name] = np.full(shape, fill, np.int32 if v['type'] == 'integer' else np.float64)
+        return cache[name]
+    start = options.get('config_start_time', '')
+    start = start.strip('\'" ') if isinstance(start, str) else ''
+    streams: dict = {}
+
+    def forcing_record(name: str, t_s: float) -> np.ndarray:
+        from jaxmali.core.config import forcing_stream_for
+        spec = forcing_stream_for(tuple(inputs), name)
+        if spec is None:
+            return np.asarray(input_field(name))
+        if spec.name not in streams:
+            streams[spec.name] = ForcingStream(spec, start, span_s=int(t_s) + 1)
+        fs = streams[spec.name]
+        if not fs.recurring or fs.grid_s is None:
+            k = fs.initial_record
+        else:
+            grid = np.asarray(fs.grid_s)
+            read_s = grid[max(int(np.searchsorted(grid, round(t_s), side='right')) - 1, 0)]
+            k = int(fs.record_index(read_s))
+        return np.asarray(field_series(spec.path, name, slice(k, k + 1))[0])
+    region = None
+    reg_spec = next((s for s in inputs if 'regionCellMasks' in s.variables), None)
+    if reg_spec is not None and os.path.exists(reg_spec.path):
+        region = read(reg_spec.path, 'regionCellMasks')
+    part = None
+    if n_ranks is not None and n_ranks > 1:
+        pf = os.path.join(case_dir, f'graph.info.part.{n_ranks}')
+        if os.path.exists(pf):
+            part = np.loadtxt(pf, dtype=np.int32)
+    with netCDF4.Dataset(grid_path) as g:
+        g.set_auto_mask(False)
+        area = np.asarray(g['areaCell'][:], np.float64)
+        dv_edge = np.asarray(g['dvEdge'][:], np.float64)
+        coe = np.asarray(g['cellsOnEdge'][:], np.int64) - 1
+        bed = np.asarray(g['bedTopography'][0], np.float64)
+        ltf = np.asarray(g['layerThicknessFractions'][:], np.float64).reshape(-1)
+    return Statics(config=config, area_cell=area, dv_edge=dv_edge, cells_on_edge=np.where(coe < 0, area.size, coe), bed=bed, layer_fractions=ltf, mask_adjacency=load_mask_adjacency(grid_path), initial_extent=np.asarray(initial_thickness) > 0.0, edge_projection=edge_projection_from_file(grid_path), grid_field=lambda name: input_field(name), region_cell_masks=region, start_time=start, calves=getattr(config, 'calving', 'none'), edge_file_map=np.asarray(file_edge_map(grid_path), np.int64), cell_proc_id=part if part is not None else np.zeros(area.size, np.int32) if n_ranks == 1 else None, options=options, input_field=input_field, forcing_record=forcing_record)
+
+def mesh_providers(names: 'tuple[str, ...] | list[str]') -> None:
+    for n in names:
+        if n not in PROVIDERS:
+            PROVIDERS[n] = (_static(n), ())
+AM_NEEDS = ('velocity', 'sfcMassBalApplied', 'basalMassBalApplied', 'calvingThickness', 'faceMeltingThickness', 'layerThicknessEdgeFluxSum', 'thicknessBeforeContinuity', 'thicknessAfterContinuity')
+
+def mali_cells_on_edge(st: Statics) -> np.ndarray:
+    coe = np.asarray(st.cells_on_edge, np.int64)
+    return np.where(coe >= st.area_cell.size, 0, coe + 1)
+
+def analysis_fields(st: Statics, rec: Record) -> dict:
+    zeros = np.zeros_like(st.area_cell)
+    out = {'cellMask': _cell_mask(st, rec), 'thickness': _thickness(st, rec), 'bedTopography': _bed(st, rec), 'areaCell': st.area_cell, 'surfaceSpeed': _surface_speed(st, rec), 'basalSpeed': basal_speed(st, rec), 'calvingThickness': _calving(st, rec) if rec.books is not None else zeros, 'faceMeltingThickness': _face_melt(st, rec), 'dvEdge': st.dv_edge, 'cellsOnEdge': mali_cells_on_edge(st), 'normalVelocity': _normal_velocity(st, rec)}
+    if rec.startup or 'sfcMassBalApplied' not in (rec.books or {}):
+        for k in ('sfcMassBalApplied', 'groundedSfcMassBalApplied', 'basalMassBalApplied', 'groundedBasalMassBalApplied', 'floatingBasalMassBalApplied', 'groundedToFloatingThickness'):
+            out[k] = zeros
+        out['fluxAcrossGroundingLine'] = np.zeros_like(st.dv_edge)
+        out['edgeMask'] = _masks(st, rec.state['H'], rec, 'end')[2]
+        return out
+    f_edge, _ = grounding_line_flux(st, rec)
+    out.update(sfcMassBalApplied=_smb_applied(st, rec), groundedSfcMassBalApplied=grounded_smb_applied(st, rec), basalMassBalApplied=_bmb_applied(st, rec), groundedBasalMassBalApplied=_grounded_bmb(st, rec), floatingBasalMassBalApplied=_floating_bmb(st, rec), groundedToFloatingThickness=grounded_to_floating(st, rec), fluxAcrossGroundingLine=f_edge, edgeMask=_masks(st, _book(rec, 'thicknessAfterContinuity'), rec, 'after')[2])
+    return out
+
+def needs(variables: 'tuple[str, ...] | list[str]') -> set:
+    out: set = set()
+    for v in variables:
+        if v in ('globalStatsAM', 'regionalStatsAM'):
+            out |= set(AM_NEEDS)
+        elif v in PROVIDERS:
+            out |= set(PROVIDERS[v][1])
+    return out
+
+def check_providers(variables: 'tuple[str, ...] | list[str]', *, analysis: tuple=()) -> None:
+    missing = sorted((v for v in variables if v not in PROVIDERS and v not in analysis))
+    if missing:
+        raise NotImplementedError(f"the case's output streams declare {missing}, which no provider forms (solver/mali/fields.PROVIDERS): MALI writes them, so the run would not be MALI's")
+
+def provide(name: str, st: Statics, rec: Record) -> Any:
+    return PROVIDERS[name][0](st, rec)

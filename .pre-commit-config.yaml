@@ -1,0 +1,67 @@
+# The checks every commit passes, at locked versions: ruff's format and lint, pylint in an
+# environment of its own, the code-rule tests and mypy's type check, over src, examples, tests and
+# tools. The CI workflow (.github/workflows/checks.yml) runs these hooks on every file, then each
+# hook's negative control (.github/hook_controls.py). A version moves only in its own commit,
+# which runs the hooks over the whole tree.
+#
+# The code-standards and mypy hooks run in the project's environment; the code-standards hook
+# imports the checkout's own src, as tests/conftest.py requires: run it with
+# PYTHONPATH=<checkout>/src.
+files: ^(src|examples|tests|tools)/
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # the version uv.lock holds; several selected rules are preview rules, whose verdicts can
+    # change between releases
+    rev: v0.15.22
+    hooks:
+      - id: ruff-format
+        args: [--check]
+      - id: ruff-check
+  - repo: https://github.com/pylint-dev/pylint
+    rev: v4.1.5
+    hooks:
+      # every module but the long ones, at most 3,000 lines (pyproject.toml's [tool.pylint])
+      - id: pylint
+        additional_dependencies: [astroid==4.4.0]
+        exclude: &long-modules |
+          (?x)^(
+            src/jaxmali/model[.]py
+            | src/jaxmali/optimize[.]py
+            | src/jaxmali/solver/fo/assembly[.]py
+            | src/jaxmali/solver/fo/head[.]py
+            | src/jaxmali/solver/fo/solve[.]py
+            | tests/petsc/test_fo_adjoint[.]py
+            | tests/petsc/test_fo_transient[.]py
+          )$
+      # the long modules, each over 3,000 lines and whole, with every check but too-many-lines;
+      # `test_only_the_modules_over_the_length_limit_skip_its_check` holds the list to them
+      - id: pylint
+        name: pylint (the long modules)
+        additional_dependencies: [astroid==4.4.0]
+        files: *long-modules
+        args: [--disable=too-many-lines]
+  - repo: local
+    hooks:
+      - id: code-standards
+        name: code-standards tests
+        entry: python -m pytest -q -p no:cacheprovider tests/unit/test_code_standards.py tests/unit/test_code_rules.py
+        language: system
+        pass_filenames: false
+        always_run: true
+      # the type check (pyproject.toml's [tool.mypy]) in the project's environment, which holds the
+      # dependencies whose types it reads; where petsc4py is not installed, MYPYPATH names the
+      # stubs .github/petsc4py_stubs.py writes from its locked sdist
+      - id: mypy
+        name: mypy
+        entry: python -m mypy
+        language: system
+        pass_filenames: false
+        always_run: true
+      # each conftest alone: pytest imports each fresh as `conftest` from its own directory, a name
+      # mypy gives one module; that directory leads MYPYPATH, so mypy names the file as pytest does
+      - id: mypy-conftest
+        name: mypy, each conftest alone
+        entry: bash -c 'for f in "$@"; do MYPYPATH="$(dirname "$f")${MYPYPATH:+:$MYPYPATH}" python -m mypy "$f" || exit 1; done' --
+        language: system
+        files: (^|/)conftest\.py$
+        require_serial: true

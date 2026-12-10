@@ -1,0 +1,34 @@
+# The code standards on every push and pull request: the pre-commit hooks on every file at the
+# versions uv.lock and .pre-commit-config.yaml lock, then each hook's negative control. A failing
+# step fails the job.
+#
+# petsc4py is not installed: it builds against a PETSc the README's install builds first, and no
+# check imports it. The type check reads its types from the stubs of the sdist uv.lock pins, on
+# MYPYPATH. The data extra is installed, since src's readers import it and the type check reads it.
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.31"
+          python-version: "3.12"
+      - name: Install the project from its lock
+        run: uv sync --locked --extra data --no-install-package petsc4py
+      - name: petsc4py's type stubs, from the sdist uv.lock pins
+        run: |
+          uv run --no-sync python .github/petsc4py_stubs.py "$RUNNER_TEMP/stubs"
+          echo "MYPYPATH=$RUNNER_TEMP/stubs" >> "$GITHUB_ENV"
+      - name: The hooks on every file
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+      - name: Each hook's negative control
+        run: uv run --no-sync python .github/hook_controls.py

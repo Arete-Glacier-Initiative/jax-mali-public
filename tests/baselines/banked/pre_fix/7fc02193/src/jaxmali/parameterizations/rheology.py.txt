@@ -1,0 +1,54 @@
+import jax
+import jax.numpy as jnp
+from jaxmali.parameterizations.hydrology import GRAVITY
+_PMP_SLOPE_PB1982 = 9.7456e-08
+_IDEAL_GAS_CONSTANT = 8.314
+from jaxmali.core.constants import ICE_MELTING_POINT_PRESSURE_DEPENDENCE as ICE_MELTING_POINT_PRESSURE_DEPENDENCE
+PB1982_A0_COLD = 3.613e-13
+PB1982_A0_WARM = 1733.0
+PB1982_Q_COLD = 60000.0
+PB1982_Q_WARM = 139000.0
+PB1982_SWITCH_T = 263.15
+
+def paterson_budd_flow_rate_albany(temperature: jax.Array, *, own_domain: bool=False) -> jax.Array:
+    t = jnp.asarray(temperature)
+    cold = t < PB1982_SWITCH_T
+    t_warm = jnp.where(cold, PB1982_SWITCH_T, t) if own_domain else t
+    return jnp.where(cold, PB1982_A0_COLD * jnp.exp(-PB1982_Q_COLD / _IDEAL_GAS_CONSTANT / jnp.maximum(t, 150.0)), PB1982_A0_WARM * jnp.exp(-PB1982_Q_WARM / _IDEAL_GAS_CONSTANT / t_warm))
+
+def pressure_corrected_temperature_albany(temperature: jax.Array, depth_km: jax.Array, *, clausius: float, rho_ice: float, gravity: float, melting_t: float=273.15) -> jax.Array:
+    coeff = clausius * 1000.0 * rho_ice * gravity
+    return jnp.minimum(jnp.asarray(temperature) + coeff * jnp.asarray(depth_km), melting_t)
+
+def glen_flow_factor(a: jax.Array, *, n: float, rate_scaling: float) -> jax.Array:
+    return 0.5 * (rate_scaling * a) ** (-1.0 / n)
+
+def glen_effective_viscosity(flow_factor: jax.Array, strain_rate_sq: jax.Array, *, n: float, regularization: float) -> jax.Array:
+    return flow_factor * (strain_rate_sq + regularization) ** (0.5 * (1.0 / n - 1.0))
+
+def stiffened_viscosity(mu: jax.Array, stiffening_factor_log: jax.Array) -> jax.Array:
+    return mu * jnp.exp(stiffening_factor_log)
+
+def paterson_budd_flow_param(temperature: jax.Array, thickness: jax.Array, layer_center_sigma: jax.Array, *, rho_ice: float) -> jax.Array:
+    t = jnp.asarray(temperature, dtype=jnp.float64)
+    h = jnp.asarray(thickness, dtype=jnp.float64)
+    sigma = jnp.asarray(layer_center_sigma, dtype=jnp.float64)
+    t_corr = t + _PMP_SLOPE_PB1982 * (h[:, None] * rho_ice * GRAVITY) * sigma[None, :]
+    t_corr = jnp.clip(t_corr, 223.15, 273.15)
+    warm = t_corr > PB1982_SWITCH_T
+    a0 = jnp.where(warm, PB1982_A0_WARM, PB1982_A0_COLD)
+    q = jnp.where(warm, PB1982_Q_WARM, PB1982_Q_COLD)
+    a = a0 * jnp.exp(-q / (_IDEAL_GAS_CONSTANT * t_corr))
+    return jnp.where(h[:, None] > 0.0, a, 0.0)
+
+def flow_param_a(temperature: jax.Array, thickness: jax.Array, layer_center_sigma: jax.Array, *, calculation: str, default_a: float, rho_ice: float) -> jax.Array:
+    if calculation == 'constant':
+        n_cells = jnp.shape(thickness)[0]
+        n_levels = jnp.shape(layer_center_sigma)[0]
+        return jnp.full((n_cells, n_levels), float(default_a), dtype=jnp.float64)
+    if calculation == 'PB1982':
+        return paterson_budd_flow_param(temperature, thickness, layer_center_sigma, rho_ice=rho_ice)
+    raise ValueError(f"config_flowParamA_calculation={calculation!r} is not implemented here (supported: 'constant', 'PB1982'; 'CP2010' is an implementation item the first consuming fixture promotes)")
+
+def viscous_dissipation(mu: jax.Array, strain_rate_sq: jax.Array, *, seconds_per_year: float) -> jax.Array:
+    return 4.0 / seconds_per_year * jnp.asarray(mu) * jnp.asarray(strain_rate_sq)

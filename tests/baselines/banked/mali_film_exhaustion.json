@@ -1,0 +1,65 @@
+{
+ "because": "MALI's own results at fab1754df3, captured from hist_08's restart run (output/mali_r2008) that test_vs_mali's film row reads: its restart file and first step",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "cells": "<i8:(56,):fabc748d0de398fc64f15b3c121dc5e1",
+   "class.dry": "<i8:(12,):3c4c373bd805c381ed1f046b706dc48a",
+   "class.exhausted_to_zero": "<i8:(5,):c3342f8f1099d7fb49153258ac415367",
+   "class.floating": "<i8:(12,):5ea1996a912ea4588ddd7ac6ec5bfb26",
+   "class.freezing_on_a_film_left": "<i8:(12,):a2db523f527b1e16270824096e307bd4",
+   "class.melting": "<i8:(12,):4c8ff498ad6fb4ba2aedb7110e4e0442",
+   "class.residue": "<i8:(3,):8c1c816f7be72ef0b74d625715e6406e",
+   "grid.layerThicknessFractions": "<f8:(5,):8710b29a37b7f7f2bea2fadc19ef17bc",
+   "grid.surfaceAirTemperature": "<f8:(56,):920dfe83f2d60baebab08a74a74db56b",
+   "start.basalFrictionFlux": "<f8:(56,):ac5b732d0fbb18e47806d0c6376bda6e",
+   "start.basalHeatFlux": "<f8:(56,):9d6df15d2525fa931452812903f402ca",
+   "start.basalTemperature": "<f8:(56,):752c9661d409cd2bdb75cc2dc57c1d26",
+   "start.basalWaterThickness": "<f8:(56,):9ac3016d8e6af151d1ac8e8f56bf2bd3",
+   "start.cellMask": "<i4:(56,):71e4dc7f0b924e83177b426e4353409a",
+   "start.heatDissipation": "<f8:(56, 5):02a7467a94d044002b57f0b47d7115f3",
+   "start.temperature": "<f8:(56, 5):b56a4c1423976a89c767da0cefebb240",
+   "start.thickness": "<f8:(56,):949129b9e15052394ecbf7eda49da880",
+   "step.basalTemperature": "<f8:(56,):f247e48787fcb0d6b83776f18edf2c26",
+   "step.basalWaterThickness": "<f8:(56,):763a33d67766d5016c23ed1e8e33cc2a",
+   "step.deltat": "<f8:(1,):44b6e45572be97c9c310f370533114d6",
+   "step.groundedBasalMassBal": "<f8:(56,):81116ad6491e72596684d58dcce66e2b"
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "run": {
+   "file_bytes": {
+    "../rst.2008-01-01.nc": 235834488,
+    "landice_grid.nc": 154097396,
+    "output_fullstep_2008.nc": 214158120
+   },
+   "git_version": {
+    "../rst.2008-01-01.nc": "v2.0.0-beta.3-40502-gfab1754df3",
+    "output_fullstep_2008.nc": "v2.0.0-beta.3-40502-gfab1754df3"
+   },
+   "meta": [],
+   "namelist": "run",
+   "namelist_sha256": "d7f8ed5847803c9327bb772ddc9bbf5e4a96a4cb50dc2a1e64ba1c7a8686dd96",
+   "options": {
+    "config_do_restart": ".true.",
+    "config_ice_density": "910.0",
+    "config_ocean_density": "1028.0",
+    "config_thermal_solver": "'temperature'",
+    "config_thermal_thickness": "0.0"
+   },
+   "records": {
+    "start": [
+     "../rst.2008-01-01.nc",
+     0
+    ],
+    "step": [
+     "output_fullstep_2008.nc",
+     0
+    ]
+   }
+  }
+ },
+ "tree_state": ""
+}

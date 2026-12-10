@@ -1,0 +1,16 @@
+{
+ "kind": {
+  "cpu": "AMD EPYC 7R13 Processor",
+  "cpus": 32
+ },
+ "what": "The kind of host the timing rows below are held on: the petsc tier's, where each row's ceilings were last pinned or re-read and its comparison with MALI's banked walls last passed. MALI's banked timing files record no host of their own. Read on the tier's host on 2026-12-06 (CPU model from /proc/cpuinfo, CPUs online). A bank that records its own host (the twin gate's readings in trust_region_bars.json) is held on that instead.",
+ "rows": [
+  "tests/benchmarks/test_fo_solve.py::test_forward_wall_clock_vs_mali",
+  "tests/petsc/test_fo_adjoint.py::test_adjoint_beats_forward_on_the_retained_context",
+  "tests/petsc/test_fo_perf_ratchet.py::test_the_adjoint_ratchet_a1_a2_a3",
+  "tests/petsc/test_fo_perf_ratchet.py::test_the_tangent_and_hvp_ratchet_t1_t2_t3_h1_h2_h3",
+  "tests/petsc/test_fo_perf_ratchet.py::test_the_front_event_ratchet_a_rebind_beats_a_rebuild",
+  "tests/petsc/test_fo_transient.py::test_fo_transient_step_beats_mali_per_step_and_per_newton",
+  "tests/petsc/test_fo_transient.py::test_fo_warm_beats_mali_warm_on_the_production_regime"
+ ]
+}

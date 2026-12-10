@@ -1,0 +1,77 @@
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jaxmali.core.constants import SECONDS_PER_YEAR
+from jaxmali.mesh.mesh import Mesh
+
+def constant_smb(mesh: Mesh, value: float) -> jax.Array:
+    return jnp.full((mesh.n_cells,), value)
+
+def piecewise_constant_smb(times, values, *, t0: float | None=None) -> 'callable':
+    if t0 is not None and float(t0) < float(jnp.asarray(times)[0]):
+        raise ValueError(f"run start t0={t0} precedes the first forcing epoch {float(jnp.asarray(times)[0])} — before the first record our hold-first (ISMIP6 spin-up convention) and MALI's init-read hold DIVERGE; refuse rather than silently differ")
+    times = jnp.asarray(times)
+    values = jnp.asarray(values)
+
+    def smb(t):
+        idx = jnp.clip(jnp.searchsorted(times, t, side='right') - 1, 0, times.shape[0] - 1)
+        return values[idx]
+    return smb
+
+def smb_from_file(path: str) -> 'np.ndarray':
+    import netCDF4
+    with netCDF4.Dataset(path) as ds:
+        if 'sfcMassBal' not in ds.variables:
+            raise ValueError(f'{path} carries no sfcMassBal field')
+        var = ds['sfcMassBal']
+        n_time = ds.dimensions['Time'].size if 'Time' in ds.dimensions else 1
+        if n_time != 1:
+            raise NotImplementedError(f"{path}: {n_time} time records — this is the SINGLE-RECORD static reader; a time-varying stream goes through field_series_from_file + piecewise_constant_smb (MALI's latest-before hold, read from source)")
+        return np.asarray(var[:]).squeeze().astype(np.float64)
+
+def smb_provider_from_file(path: str, *, rho_ice: float) -> 'callable':
+    field = jnp.asarray(smb_ice_equivalent(smb_from_file(path), rho_ice=rho_ice))
+
+    def smb(t):
+        return field
+    return smb
+
+def mass_flux_provider_from_file(path: str, var: str, *, rho_ice: float, start_year: 'int | None') -> 'callable':
+    import netCDF4
+    with netCDF4.Dataset(path) as ds:
+        if var not in ds.variables:
+            raise ValueError(f'{path} carries no {var} field')
+        n_time = ds.dimensions['Time'].size if 'Time' in ds.dimensions else 1
+        if n_time == 1:
+            field = jnp.asarray(smb_ice_equivalent(np.asarray(ds[var][:]).squeeze().astype(np.float64), rho_ice=rho_ice))
+
+            def held(t):
+                return field
+            return held
+    if start_year is None:
+        raise NotImplementedError(f'{path}: {n_time} records of {var} and the case states no whole-year start (config_start_time) to place them against')
+    times, values = field_series_from_file(path, var)
+    return piecewise_constant_smb(times - float(start_year), smb_ice_equivalent(values, rho_ice=rho_ice), t0=0.0)
+
+def smb_ice_equivalent(sfc_mass_bal: 'np.ndarray', *, rho_ice: float) -> 'np.ndarray':
+    return sfc_mass_bal / rho_ice * SECONDS_PER_YEAR
+_NOLEAP_DOY = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+
+def _xtime_to_years(stamp: str) -> float:
+    date, _, clock = stamp.partition('_')
+    y, m, d = (int(x) for x in date.split('-'))
+    hh, mm, ss = (int(x) for x in clock.split(':')) if clock else (0, 0, 0)
+    doy = _NOLEAP_DOY[m - 1] + (d - 1)
+    return y + (doy + (hh * 3600 + mm * 60 + ss) / 86400.0) / 365.0
+
+def field_series_from_file(path: str, var: str) -> tuple['np.ndarray', 'np.ndarray']:
+    import netCDF4
+    with netCDF4.Dataset(path) as ds:
+        if 'xtime' not in ds.variables:
+            raise NotImplementedError(f'{path}: no xtime variable — a multi-record file without a seekable time axis (MALI would warn and force record 0; refusing instead). Single-record static files go through smb_from_file.')
+        stamps = [''.join(x.astype(str)).strip() for x in ds['xtime'][:]]
+        times = np.asarray([_xtime_to_years(s) for s in stamps])
+        values = np.asarray(ds[var][:]).astype(np.float64)
+    if not (np.diff(times) > 0).all():
+        raise ValueError(f'{path}: xtime records are not strictly ascending')
+    return (times, values)

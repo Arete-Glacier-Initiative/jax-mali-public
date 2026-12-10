@@ -1,0 +1,45 @@
+{
+ "because": "MALI's own results at fab1754df3, from the registry's two dome bundles, whose grids' layer fractions sum off 1 in MALI's order",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "dome_2000m.grid.layerThicknessFractions": "<f8:(10,):aec75911cfd21467e2b1c9f8bb3fc0dc",
+   "dome_2000m.output.layerThicknessFractions": "<f8:(10,):64b17144a20db0f83bb7ccaecf48f1f3",
+   "dome_variable.grid.layerThicknessFractions": "<f8:(10,):aec75911cfd21467e2b1c9f8bb3fc0dc",
+   "dome_variable.output.layerThicknessFractions": "<f8:(10,):64b17144a20db0f83bb7ccaecf48f1f3"
+  },
+  "provenance": {
+   "albany_git_commit": "94618f897",
+   "compass_version": "1.9.0-alpha.2",
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  },
+  "runs": {
+   "dome_2000m": {
+    "bundle": "dome_2000m_fo_smoke_test_longrun",
+    "files_sha256": {
+     "landice_grid.nc": "44d7a7bc1d8f9ca506ad3e367ffc7f670b4cde532ba274bc848eaae27fd4eca0",
+     "namelist.landice": "c495ca55a051b95c511ddee3a1f8dc7ae1746e89056430dfe1fbdc951824de61",
+     "output.nc": "cd3bc40ec537d60bfe9def19a45a44964c7604bce7696263c1d1d84176ef0d64"
+    },
+    "options": {
+     "config_do_restart": ".false."
+    },
+    "run": "landice/dome/2000m/fo_smoke_test/run_step"
+   },
+   "dome_variable": {
+    "bundle": "dome_variable_resolution_fo",
+    "files_sha256": {
+     "landice_grid.nc": "e65b118d92a55fe94a6b598ad359f5600401f951f346b75b6569e15a89bc644f",
+     "namelist.landice": "506ca2d4d036762eded44147631bb832b25d683668bfafaba9678ae8c99d79d8",
+     "output.nc": "fac7c6848c35aa36ea9bc6ad2460b6ce5f591553b77304386f8a480219f7d9f9"
+    },
+    "options": {
+     "config_do_restart": ".false."
+    },
+    "run": "landice/dome/variable_resolution/fo_smoke_test/run_step"
+   }
+  }
+ },
+ "tree_state": ""
+}

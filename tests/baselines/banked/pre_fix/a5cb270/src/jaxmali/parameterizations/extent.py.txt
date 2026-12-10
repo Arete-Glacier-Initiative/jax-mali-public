@@ -1,0 +1,711 @@
+from typing import NamedTuple
+import jax
+import jax.numpy as jnp
+import netCDF4
+import numpy as np
+MASK_INITIAL_EXTENT = 1
+MASK_DYNAMIC_ICE = 2
+MASK_FLOATING = 4
+MASK_MARGIN = 8
+MASK_DYNAMIC_MARGIN = 16
+MASK_ICE = 32
+MASK_ALBANY_ACTIVE = 64
+MASK_ALBANY_MARGIN_NEIGHBOR = 128
+MASK_GROUNDING_LINE = 256
+MASK_DOMAIN_BOUNDARY = 512
+MIN_THICKNESS_M = 1.0
+
+class MaskAdjacency(NamedTuple):
+    n_cells: int
+    n_edges_on_cell: np.ndarray
+    cells_on_cell: np.ndarray
+    cells_on_vertex: np.ndarray
+    cells_on_edge: np.ndarray
+
+def floating_cells(thickness, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0):
+    return (thickness > 0.0) & (rho_ice / rho_ocean * thickness <= sea_level - bed_topography)
+
+def _flotation_ramp(excess, width: float):
+    if isinstance(width, (int, float)):
+        if not width > 0.0:
+            raise ValueError(f'flotation smoothing width must be positive, got {width!r}')
+        return jax.nn.sigmoid(jnp.asarray(excess) / width)
+    e = jnp.asarray(excess)
+    w = jnp.asarray(width, dtype=e.dtype)
+    live = w > 0.0
+    return jnp.where(live, jax.nn.sigmoid(e / jnp.where(live, w, 1.0)), (e > 0.0).astype(e.dtype))
+
+def compact_ramp(excess, width):
+    e = jnp.asarray(excess)
+    w = jnp.asarray(width, dtype=e.dtype)
+    live = w > 0.0
+    t = jnp.clip(e / jnp.where(live, w, 1.0) + 0.5, 0.0, 1.0)
+    smooth = t * t * t * (10.0 + t * (-15.0 + 6.0 * t))
+    return jnp.where(live, smooth, (e > 0.0).astype(e.dtype))
+
+def floating_fraction(thickness, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, width: float | None=None):
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    hard = floating_cells(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    if width is None:
+        return hard.astype(h.dtype)
+    if isinstance(width, (int, float)) and (not width > 0.0):
+        raise ValueError(f'flotation smoothing width must be positive, got {width!r}')
+    h_flot = rho_ocean / rho_ice * (sea_level - bed)
+    frac = compact_ramp(h_flot - h, width)
+    return jnp.where(h > 0.0, frac, 0.0)
+
+def albany_grounded(thickness, bed_topography, *, rho_ice: float, rho_ocean: float):
+    return rho_ice * jnp.asarray(thickness) > -rho_ocean * jnp.asarray(bed_topography)
+
+def albany_grounded_fraction(thickness, bed_topography, *, rho_ice: float, rho_ocean: float, width: float | None=None):
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    hard = albany_grounded(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean)
+    if width is None:
+        return hard.astype(h.dtype)
+    if isinstance(width, (int, float)) and (not width > 0.0):
+        raise ValueError(f'flotation smoothing width must be positive, got {width!r}')
+    excess = (rho_ice * h + rho_ocean * bed) / rho_ice
+    return compact_ramp(excess, width)
+
+def dynamic_fraction(thickness, *, dynamic_thickness: float, width=None, adj: 'MaskAdjacency | None'=None, bed_topography=None, rho_ice: float | None=None, rho_ocean: float | None=None, sea_level: float | None=None, fed_tip: bool=False):
+    h = jnp.asarray(thickness)
+    missing = [name for name, val in (('adj', adj), ('bed_topography', bed_topography), ('rho_ice', rho_ice), ('rho_ocean', rho_ocean), ('sea_level', sea_level)) if val is None]
+    if missing:
+        raise ValueError(f"dynamic_fraction needs the DEMOTION inputs {missing}: the mask's dynamic bit is `h > H_dyn` AND NOT a four-way demotion test, and carrying only the first stage fails the hard limit by 1.0 on 14 humboldt cells. Required for BOTH paths — `width=None` must be BITWISE `mali_masks`' dynamic bit, which is what VARIANTS declares this variant reduces to. Call compact_ramp for the leaf ramp alone.")
+    if width is None:
+        dyn0 = h > dynamic_thickness
+        if fed_tip:
+            demote, sentinel = _demotion_boolean(h, adj, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, with_sentinel=True)
+            return _fed_tip_dynamic(h, dyn0 & ~demote, dyn0 & demote & sentinel, adj).astype(h.dtype)
+        return (dyn0 & ~_demotion_boolean(h, adj, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)).astype(h.dtype)
+    if fed_tip:
+        raise NotImplementedError('dynamic_fraction(width=..., fed_tip=True): the fed-tip rule is built on the BOOLEAN dynamic bit; its smooth form is not derived — a smooth demotion variant (`dynamic_extent_smoothing`, `front_maintenance_smoothing = derived`) with `fed_tip_rule = ceiling` is refused rather than run half-applied')
+    stage1 = compact_ramp(h - dynamic_thickness, width)
+    demote = _demotion_fraction(h, adj, bed_topography, width=width, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    return stage1 * (1.0 - demote)
+
+def _demotion_boolean(h, adj: MaskAdjacency, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float, with_sentinel: bool=False):
+    hh = jnp.asarray(h)
+    bed = jnp.asarray(bed_topography)
+    neigh = jnp.asarray(adj.cells_on_cell)
+    max_edges = neigh.shape[1]
+    in_range = jnp.arange(max_edges)[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    neigh_valid = in_range & (neigh < adj.n_cells)
+    h_p = jnp.append(hh, 0.0)
+    bed_p = jnp.append(bed, 0.0)
+    ice = hh > 0.0
+    ice_p = jnp.append(ice, False)
+    margin = ice & (neigh_valid & ~ice_p[neigh]).any(axis=1)
+    margin_p = jnp.append(margin, False)
+    nb_iced_non_margin = in_range & (h_p[neigh] > 0.0) & ~margin_p[neigh]
+    thinnest = jnp.min(jnp.where(nb_iced_non_margin, h_p[neigh], 1e+36), axis=1)
+    open_ocean_nb = (in_range & (bed_p[neigh] < sea_level) & ~ice_p[neigh]).any(axis=1)
+    floating = jnp.asarray(floating_cells(hh, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level))
+    demote = margin & floating & open_ocean_nb & (hh < 0.95 * thinnest)
+    if with_sentinel:
+        return (demote, ~jnp.any(nb_iced_non_margin, axis=1))
+    return demote
+
+def _fed_tip_dynamic(h, dyn, sentinel, adj: MaskAdjacency):
+    hh = jax.lax.stop_gradient(jnp.asarray(h))
+    neigh = jnp.asarray(adj.cells_on_cell)
+    in_range = jnp.arange(neigh.shape[1])[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    h_nb = jnp.append(hh, 0.0)[neigh]
+
+    def _promote(carry):
+        d, _ = carry
+        ref = jnp.min(jnp.where(in_range & jnp.append(d, False)[neigh], h_nb, 1e+36), axis=1)
+        new = sentinel & ~d & ~(hh < 0.95 * ref)
+        return (d | new, jnp.any(new))
+    out, _ = jax.lax.while_loop(lambda c: c[1], _promote, (jnp.asarray(dyn), jnp.asarray(True)))
+    return out
+
+def _demotion_fraction(h, adj: MaskAdjacency, bed_topography, *, width, rho_ice: float, rho_ocean: float, sea_level: float):
+    hh = jnp.asarray(h)
+    bed = jnp.asarray(bed_topography)
+    neigh = jnp.asarray(adj.cells_on_cell)
+    max_edges = neigh.shape[1]
+    in_range = jnp.arange(max_edges)[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    neigh_valid = in_range & (neigh < adj.n_cells)
+    h_p = jnp.append(hh, 0.0)
+    bed_p = jnp.append(bed, 0.0)
+    ice = hh > 0.0
+    ice_p = jnp.append(ice, False)
+    margin = ice & (neigh_valid & ~ice_p[neigh]).any(axis=1)
+    margin_p = jnp.append(margin, False)
+    nb_iced_non_margin = in_range & (h_p[neigh] > 0.0) & ~margin_p[neigh]
+    thinnest = jnp.min(jnp.where(nb_iced_non_margin, h_p[neigh], 1e+36), axis=1)
+    open_ocean_nb = (in_range & (bed_p[neigh] < sea_level) & ~ice_p[neigh]).any(axis=1)
+    floating_frac = floating_fraction(hh, bed, width=width, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    thin_frac = compact_ramp(0.95 * thinnest - hh, width)
+    hard_and = (margin & open_ocean_nb).astype(hh.dtype)
+    return hard_and * floating_frac * thin_frac
+
+def projection_width(h, adj: MaskAdjacency, *, threshold: float, domain_floor: float=0.0):
+    hh = jnp.asarray(h)
+    neigh = jnp.asarray(adj.cells_on_cell)
+    max_edges = neigh.shape[1]
+    in_range = jnp.arange(max_edges)[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    h_p = jnp.append(hh, 0.0)
+    diff = jnp.where(in_range, jnp.abs(h_p[neigh] - hh[:, None]), 0.0)
+    jacobian = jnp.max(diff, axis=1)
+    return jnp.minimum(jacobian, 2.0 * (threshold - domain_floor))
+
+def dynamic_fraction_vertices(cell_fraction, cells_on_vertex, n_cells: int):
+    frac = jnp.asarray(cell_fraction)
+    cov = np.asarray(cells_on_vertex)
+    padded = jnp.concatenate([frac, jnp.zeros((1,), frac.dtype)])
+    idx = jnp.asarray(np.where((cov >= 0) & (cov < n_cells), cov, n_cells))
+    return jnp.max(padded[idx], axis=1)
+
+def dynamic_fraction_edges(cell_fraction, cells_on_edge, n_cells: int):
+    frac = jnp.asarray(cell_fraction)
+    coe = np.asarray(cells_on_edge)
+    padded = jnp.concatenate([frac, jnp.zeros((1,), frac.dtype)])
+    idx = jnp.asarray(np.where((coe >= 0) & (coe < n_cells), coe, n_cells))
+    return jnp.max(padded[idx], axis=1)
+
+def dynamic_margin_fraction(cell_fraction, cells_on_edge, n_cells: int):
+    frac = jnp.asarray(cell_fraction)
+    coe = np.asarray(cells_on_edge)
+    padded = jnp.concatenate([frac, jnp.zeros((1,), frac.dtype)])
+    idx = jnp.asarray(np.where((coe >= 0) & (coe < n_cells), coe, n_cells))
+    f_e = padded[idx]
+    return jnp.max(f_e, axis=1) * jnp.max(1.0 - f_e, axis=1)
+
+def grounded_area_fraction(phi_nodes, *, eps: float=0.0):
+    phi = jnp.sort(jnp.asarray(phi_nodes), axis=-1)
+    p0, p1, p2 = (phi[..., 0], phi[..., 1], phi[..., 2])
+
+    def _safe(num, den):
+        ok = den != 0.0
+        return jnp.where(ok, num / jnp.where(ok, den, 1.0), 0.0)
+    one_pos = _safe(p2, p2 - p0) * _safe(p2, p2 - p1)
+    two_pos = 1.0 - _safe(p0, p0 - p1) * _safe(p0, p0 - p2)
+    frac = jnp.where(p0 > eps, jnp.ones_like(p0), jnp.where(p2 <= eps, jnp.zeros_like(p0), jnp.where(p1 <= eps, one_pos, two_pos)))
+    return jnp.clip(frac, 0.0, 1.0)
+
+def immersed_ratio(thickness, surface):
+    hq = jnp.asarray(thickness)
+    sq = jnp.asarray(surface)
+    return jnp.where(hq > 1e-08, jnp.clip(1 - sq / jnp.where(hq > 1e-08, hq, 1.0), 0.0, 1.0), 0.0)
+
+def ocean_back_pressure(thickness, surface, *, rho_ice: float, rho_ocean: float, gravity: float):
+    hq = jnp.asarray(thickness)
+    ratio = immersed_ratio(hq, surface)
+    return -0.5 * gravity * hq * (rho_ice - rho_ocean * ratio ** 2)
+
+def lower_surface(thickness, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0):
+    floating = floating_cells(thickness, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    return jnp.where(floating, sea_level - thickness * (rho_ice / rho_ocean), bed_topography)
+
+def bed_topography_from_grid(grid_path: str) -> np.ndarray:
+    with netCDF4.Dataset(grid_path) as ds:
+        return np.asarray(ds['bedTopography'][0]).astype(np.float64)
+
+def initial_ice_extent_from_grid(grid_path: str) -> 'np.ndarray | None':
+    with netCDF4.Dataset(grid_path) as ds:
+        if 'cellMask' not in ds.variables:
+            return None
+        return np.asarray(ds['cellMask'][:]).squeeze().astype(np.int64) & MASK_INITIAL_EXTENT != 0
+
+def load_mask_adjacency(grid_path: str) -> MaskAdjacency:
+    with netCDF4.Dataset(grid_path) as ds:
+        n_cells = ds.dimensions['nCells'].size
+        n_edges_on_cell = ds['nEdgesOnCell'][:].filled(0)
+
+        def pad(name):
+            idx = ds[name][:].filled(0).astype(np.int64) - 1
+            return np.where(idx < 0, n_cells, idx)
+        return MaskAdjacency(n_cells=n_cells, n_edges_on_cell=n_edges_on_cell, cells_on_cell=pad('cellsOnCell'), cells_on_vertex=pad('cellsOnVertex'), cells_on_edge=pad('cellsOnEdge'))
+
+def _or_last(a: np.ndarray) -> np.ndarray:
+    out = a[:, 0].copy()
+    for j in range(1, a.shape[1]):
+        np.logical_or(out, a[:, j], out=out)
+    return out
+
+def _and_last(a: np.ndarray) -> np.ndarray:
+    out = a[:, 0].copy()
+    for j in range(1, a.shape[1]):
+        np.logical_and(out, a[:, j], out=out)
+    return out
+
+def fed_tip_promoted(h: np.ndarray, h_nb: np.ndarray, dyn: np.ndarray, sentinel: np.ndarray, in_range: np.ndarray, neigh: np.ndarray) -> np.ndarray:
+    promoted = np.zeros_like(sentinel, dtype=bool)
+    if not sentinel.any():
+        return promoted
+    dyn = dyn.copy()
+    while True:
+        ref = np.where(in_range & np.append(dyn, False)[neigh], h_nb, 1e+36)
+        ref_min = ref[:, 0].copy()
+        for _j in range(1, ref.shape[1]):
+            np.minimum(ref_min, ref[:, _j], out=ref_min)
+        new = sentinel & ~promoted & ~(h < 0.95 * ref_min)
+        if not new.any():
+            return promoted
+        promoted |= new
+        dyn |= new
+
+def free_fe_components(cell_mask: np.ndarray, vertex_mask: np.ndarray, cells_on_vertex: np.ndarray, *, dirichlet_mask: 'np.ndarray | None'=None) -> np.ndarray:
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    cm = np.asarray(cell_mask).astype(np.int64)
+    n = cm.size
+    cov = np.asarray(cells_on_vertex).astype(np.int64)
+    act = np.asarray(vertex_mask).astype(np.int64) & MASK_ALBANY_ACTIVE != 0
+    tri = cov[act]
+    free = np.zeros(n, dtype=bool)
+    if tri.size == 0:
+        return free
+    rows = np.concatenate([tri[:, j] for j in range(tri.shape[1] - 1)])
+    cols = np.concatenate([tri[:, j + 1] for j in range(tri.shape[1] - 1)])
+    graph = coo_matrix((np.ones(rows.size, dtype=np.int8), (rows, cols)), shape=(n, n))
+    _, lab = connected_components(graph, directed=False)
+    node = np.zeros(n, dtype=bool)
+    node[tri.ravel()] = True
+    dyn = cm & MASK_DYNAMIC_ICE != 0
+    grounded = (cm & MASK_ICE != 0) & (cm & MASK_FLOATING == 0)
+    rim = np.zeros(n, dtype=bool) if dirichlet_mask is None else np.asarray(dirichlet_mask).reshape(n, -1).astype(bool).any(axis=1)
+    support = node & (grounded & dyn | rim)
+    supported = np.unique(lab[support])
+    free = node & dyn & ~np.isin(lab, supported)
+    return free | _hanging_pieces(n, tri, node & ~free, support) & dyn
+
+def _hanging_pieces(n: int, tri: np.ndarray, node: np.ndarray, support: np.ndarray) -> np.ndarray:
+    from scipy.sparse import coo_matrix
+    d = tri.shape[1]
+    pairs = [(j, k) for j in range(d) for k in range(j + 1, d)]
+    r = np.concatenate([tri[:, j] for j, _ in pairs] + [tri[:, k] for _, k in pairs])
+    c = np.concatenate([tri[:, k] for _, k in pairs] + [tri[:, j] for j, _ in pairs])
+    csr = coo_matrix((np.ones(r.size, dtype=np.int8), (r, c)), shape=(n, n)).tocsr()
+    indptr, indices = (csr.indptr, csr.indices)
+    pre = np.full(n, -1, dtype=np.int64)
+    low = np.zeros(n, dtype=np.int64)
+    last = np.zeros(n, dtype=np.int64)
+    sup = support.astype(np.int64)
+    order = np.zeros(n, dtype=np.int64)
+    hang = np.zeros(n, dtype=bool)
+    t = 0
+    for root in np.flatnonzero(node):
+        if pre[root] >= 0:
+            continue
+        start = t
+        pre[root] = low[root] = t
+        order[t] = root
+        t += 1
+        stack = [(root, -1, indptr[root])]
+        seps: dict = {}
+        while stack:
+            u, parent, k = stack[-1]
+            if k < indptr[u + 1]:
+                stack[-1] = (u, parent, k + 1)
+                w = indices[k]
+                if w == u or not node[w]:
+                    continue
+                if pre[w] < 0:
+                    pre[w] = low[w] = t
+                    order[t] = w
+                    t += 1
+                    stack.append((w, u, indptr[w]))
+                elif w != parent:
+                    low[u] = min(low[u], pre[w])
+                continue
+            stack.pop()
+            last[u] = t - 1
+            if parent >= 0:
+                low[parent] = min(low[parent], low[u])
+                sup[parent] += sup[u]
+                if low[u] >= pre[parent]:
+                    seps.setdefault(parent, []).append(u)
+        comp_sup = sup[root]
+        comp = order[start:t]
+        for p, kids in seps.items():
+            if p == root and len(kids) < 2:
+                continue
+            side = np.zeros(n, dtype=bool)
+            for ch in kids:
+                members = order[pre[ch]:last[ch] + 1]
+                side[members] = True
+                if sup[ch] == 0:
+                    hang[members] = True
+            if p != root:
+                rest = np.zeros(n, dtype=bool)
+                rest[comp] = True
+                rest &= ~side
+                rest[p] = False
+                rest_sup = comp_sup - int(support[p]) - sum((int(sup[ch]) for ch in kids))
+                if rest.any() and rest_sup == 0:
+                    hang |= rest
+    return hang
+
+def mali_masks(adj: MaskAdjacency, thickness, bed_topography, *, rho_ice: float, rho_ocean: float, sea_level: float, dynamic_thickness: float, dirichlet_mask=None, initial_extent=None, fed_tip: bool=False, solve_exclude=None):
+    n = adj.n_cells
+    h = np.asarray(thickness, dtype=np.float64)
+    bed = np.asarray(bed_topography, dtype=np.float64)
+    h_p = np.append(h, 0.0)
+    bed_p = np.append(bed, 0.0)
+    max_edges = adj.cells_on_cell.shape[1]
+    in_range = np.arange(max_edges)[None, :] < adj.n_edges_on_cell[:, None]
+    neigh = adj.cells_on_cell
+    neigh_valid = in_range & (neigh < n)
+    cell = np.zeros(n, dtype=np.int32)
+    if initial_extent is not None:
+        cell |= np.where(np.asarray(initial_extent), MASK_INITIAL_EXTENT, 0).astype(np.int32)
+
+    def is_(mask_p, bit):
+        return mask_p & bit != 0
+
+    def grounded(mask_p):
+        return is_(mask_p, MASK_ICE) & ~is_(mask_p, MASK_FLOATING)
+
+    def _bit(cond, b):
+        return np.where(cond, np.int32(b), np.int32(0))
+
+    def nb(flags: np.ndarray) -> np.ndarray:
+        return np.append(flags, False)[neigh]
+    ice = h > 0.0
+    cell |= _bit(ice, MASK_ICE)
+    floating = ice & (rho_ice / rho_ocean * h <= sea_level - bed)
+    cell |= _bit(floating, MASK_FLOATING)
+    nb_ice = nb(ice)
+    margin = ice & _or_last(neigh_valid & ~nb_ice)
+    cell |= _bit(margin, MASK_MARGIN)
+    dyn0 = h > dynamic_thickness
+    cell |= _bit(dyn0, MASK_DYNAMIC_ICE)
+    h_nb = h_p[neigh]
+    nb_iced_non_margin = in_range & (h_nb > 0.0) & ~nb(margin)
+    thinnest = np.where(nb_iced_non_margin, h_nb, 1e+36)
+    thin_min = thinnest[:, 0].copy()
+    for _j in range(1, thinnest.shape[1]):
+        np.minimum(thin_min, thinnest[:, _j], out=thin_min)
+    open_ocean_nb = _or_last(in_range & (bed_p[neigh] < sea_level) & ~nb_ice)
+    demote = margin & floating & open_ocean_nb & (h < 0.95 * thin_min)
+    if fed_tip:
+        demote = demote & ~fed_tip_promoted(h, h_nb, dyn0 & ~demote, dyn0 & demote & ~_or_last(nb_iced_non_margin), in_range, neigh)
+    if solve_exclude is not None:
+        demote = demote | dyn0 & np.asarray(solve_exclude, dtype=bool)
+    cell &= np.where(demote, ~np.int32(MASK_DYNAMIC_ICE), ~np.int32(0))
+    dyn = dyn0 & ~demote
+    cell |= _bit(dyn, MASK_ALBANY_ACTIVE)
+    nb_dyn = nb(dyn)
+    cell |= _bit(dyn & _or_last(neigh_valid & ~nb_dyn), MASK_DYNAMIC_MARGIN)
+    margin_neighbor = ~dyn & _or_last(in_range & nb_dyn)
+    cell |= _bit(margin_neighbor, MASK_ALBANY_MARGIN_NEIGHBOR)
+    cell |= _bit(ice & ~floating & _or_last(in_range & nb(floating) & nb_dyn), MASK_GROUNDING_LINE)
+    cell |= _bit(_or_last(in_range & (neigh == n)), MASK_DOMAIN_BOUNDARY)
+    p = np.append(cell, np.int32(0))
+    cv = adj.cells_on_vertex
+    vm = p[cv]
+    vertex = np.zeros(cv.shape[0], dtype=np.int32)
+    vm_ice = is_(vm, MASK_ICE)
+    vm_dyn = is_(vm, MASK_DYNAMIC_ICE)
+    vm_float = is_(vm, MASK_FLOATING)
+    has_ice, has_no_ice = (_or_last(vm_ice), _or_last(~vm_ice))
+    has_dyn, has_no_dyn = (_or_last(vm_dyn), _or_last(~vm_dyn))
+    vertex |= _bit(has_ice, MASK_ICE)
+    vertex |= _bit(has_dyn, MASK_DYNAMIC_ICE)
+    vertex |= _bit(_or_last(vm_float), MASK_FLOATING)
+    vertex |= _bit(_or_last(vm_float & vm_dyn) & _or_last(vm_ice & ~vm_float), MASK_GROUNDING_LINE)
+    vertex |= _bit(has_ice & has_no_ice, MASK_MARGIN)
+    vertex |= _bit(has_dyn & has_no_dyn, MASK_DYNAMIC_MARGIN)
+    vertex |= _bit(_or_last(is_(vm, MASK_DOMAIN_BOUNDARY)), MASK_DOMAIN_BOUNDARY)
+    valid_vertex = _and_last(cv < n)
+    active_v = _or_last(is_(vm, MASK_ALBANY_ACTIVE))
+    vertex |= _bit(active_v & valid_vertex, MASK_ALBANY_ACTIVE)
+    if dirichlet_mask is not None:
+        diri_p = np.append(_or_last(np.asarray(dirichlet_mask)[:, :-1] > 0).astype(bool), False)
+        diri = diri_p[cv]
+        n_diri_dyn = (diri & vm_dyn).sum(axis=1)
+        n_diri_nondyn = (diri & ~vm_dyn).sum(axis=1)
+        n_extended = (~diri & is_(vm, MASK_ALBANY_MARGIN_NEIGHBOR)).sum(axis=1)
+        mismip = (n_diri_dyn == 1) & (n_diri_nondyn == 1) & (n_extended == 1) & valid_vertex
+        vertex |= _bit(mismip, MASK_ALBANY_ACTIVE | MASK_ALBANY_MARGIN_NEIGHBOR)
+    em = p[adj.cells_on_edge]
+    edge = np.zeros(em.shape[0], dtype=np.int32)
+    em_ice = is_(em, MASK_ICE)
+    em_dyn = is_(em, MASK_DYNAMIC_ICE)
+    em_float = is_(em, MASK_FLOATING)
+    e_has_ice, e_has_no_ice = (_or_last(em_ice), _or_last(~em_ice))
+    e_has_dyn = _or_last(em_dyn)
+    edge |= _bit(e_has_ice, MASK_ICE)
+    edge |= _bit(e_has_dyn, MASK_DYNAMIC_ICE | MASK_ALBANY_ACTIVE)
+    edge |= _bit(_or_last(em_float), MASK_FLOATING)
+    edge |= _bit(_or_last(em_ice & ~em_float) & _or_last(em_float & em_dyn), MASK_GROUNDING_LINE)
+    edge |= _bit(e_has_ice & e_has_no_ice, MASK_MARGIN)
+    e_has_no_dyn = _or_last(~em_dyn)
+    edge |= _bit(e_has_dyn & e_has_no_dyn, MASK_DYNAMIC_MARGIN)
+    edge |= _bit(_or_last(is_(em, MASK_DOMAIN_BOUNDARY)), MASK_DOMAIN_BOUNDARY)
+    return (cell, vertex, edge)
+
+class MarineExtension(NamedTuple):
+    target: np.ndarray
+    source: np.ndarray
+
+def marine_extension_fraction(adj: MaskAdjacency, cell_fraction, bed_topography, *, bed_smoothing: bool=False, width=None):
+    frac = jnp.asarray(cell_fraction, dtype=jnp.float64)
+    frac_p = jnp.append(frac, 0.0)
+    neigh = jnp.asarray(adj.cells_on_cell)
+    in_range = jnp.arange(neigh.shape[1])[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    valid = in_range & (neigh < adj.n_cells)
+    nb_max = jnp.max(jnp.where(valid, frac_p[neigh], 0.0), axis=1)
+    bed = jnp.asarray(bed_topography, dtype=jnp.float64)
+    if not bed_smoothing:
+        marine = bed < 0.0
+        return jnp.where(marine, (1.0 - frac) * nb_max, 0.0)
+    bed_p = jnp.append(bed, 0.0)
+    w_bed = jnp.max(jnp.where(valid, jnp.abs(bed_p[neigh] - bed[:, None]), 0.0), axis=1)
+    if width is not None:
+        w_bed = jnp.broadcast_to(jnp.asarray(width, dtype=w_bed.dtype), w_bed.shape)
+    return (1.0 - frac) * nb_max * compact_ramp(-bed, w_bed)
+
+def marine_extension_map(adj: MaskAdjacency, thickness, bed_topography, cell_mask, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0) -> MarineExtension:
+    n = adj.n_cells
+    cell_mask = np.asarray(cell_mask, dtype=np.int64)
+    bed = np.asarray(bed_topography, dtype=np.float64)
+    h = np.asarray(thickness, dtype=np.float64)
+    extended = (cell_mask & MASK_ALBANY_MARGIN_NEIGHBOR != 0) & (bed < 0.0)
+    if not extended.any():
+        empty = np.zeros(0, dtype=np.int64)
+        return MarineExtension(target=empty, source=empty)
+    lower = np.asarray(lower_surface(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level))
+    elev_p = np.append(lower + h, np.inf)
+    dynamic_p = np.append(cell_mask & MASK_DYNAMIC_ICE != 0, False)
+    neigh = adj.cells_on_cell
+    in_range = np.arange(neigh.shape[1])[None, :] < adj.n_edges_on_cell[:, None]
+    eligible = in_range & (neigh < n) & dynamic_p[neigh]
+    scored = np.where(eligible, elev_p[neigh], np.inf)
+    slot = np.argmin(scored, axis=1)
+    found = eligible.any(axis=1)
+    target = np.flatnonzero(extended & found)
+    return MarineExtension(target=target, source=neigh[target, slot[target]].astype(np.int64))
+
+def extended_margin_fields(thickness, bed_topography, extension: MarineExtension, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, eps: float=MIN_THICKNESS_M, elevation_path: str='traced'):
+    src, tgt = (extension.source, extension.target)
+    h = jnp.asarray(thickness)
+    bed = jnp.asarray(bed_topography)
+    lower = lower_surface(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    elev = lower[src] + h[src]
+    thick = jnp.minimum(h[src], elev - bed[tgt])
+    thick = jnp.minimum(thick, rho_ocean / (rho_ocean - rho_ice) * elev)
+    thin = thick < eps
+    elev_floor = jnp.maximum(bed[tgt] + eps, (1.0 - rho_ice / rho_ocean) * eps)
+    if elevation_path == 'severed':
+        elev = jax.lax.stop_gradient(elev)
+        elev_floor = jax.lax.stop_gradient(elev_floor)
+    elif elevation_path != 'traced':
+        raise ValueError(f"unsupported elevation_path {elevation_path!r} — 'traced' (the default, our own complete chain) or 'severed' (MALI's unregistered-surface_height omission, reproduced for measurement)")
+    return (jnp.where(thin, eps, thick), jnp.where(thin, elev_floor, elev))
+
+def route_marine_extension_gradient(grad, thickness, bed_topography, extension: MarineExtension, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, eps: float=MIN_THICKNESS_M):
+    g = np.array(grad, dtype=np.float64, copy=True)
+    if extension.target.size == 0:
+        return g
+
+    def extended_thickness(h):
+        thick, _ = extended_margin_fields(h, bed_topography, extension, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level, eps=eps)
+        return thick
+    with jax.enable_x64():
+        _, vjp = jax.vjp(extended_thickness, jnp.asarray(thickness, dtype=jnp.float64))
+        contribution, = vjp(jnp.asarray(g[extension.target], dtype=jnp.float64))
+    return g + np.asarray(contribution, dtype=np.float64)
+
+class FemGeometrySelection(NamedTuple):
+    extension: 'MarineExtension'
+    orphan: np.ndarray
+    nonmarine: np.ndarray
+
+def fem_geometry_selection(adj: MaskAdjacency, thickness, bed_topography, cell_mask, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0) -> FemGeometrySelection:
+    mask = np.asarray(cell_mask, dtype=np.int64)
+    bed_np = np.asarray(bed_topography, dtype=np.float64)
+    ext = marine_extension_map(adj, thickness, bed_np, mask, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    margin = mask & MASK_ALBANY_MARGIN_NEIGHBOR != 0
+    bed_neg = bed_np < 0.0
+    routed = np.zeros(mask.size, dtype=bool)
+    routed[np.asarray(ext.target)] = True
+    return FemGeometrySelection(extension=ext, orphan=margin & bed_neg & ~routed, nonmarine=margin & ~bed_neg)
+
+def marine_extension_softmin_fields(adj: MaskAdjacency, thickness, bed_topography, extension: MarineExtension, cell_mask, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, eps: float=MIN_THICKNESS_M, width=None):
+    src_unused, tgt = (extension.source, extension.target)
+    del src_unused
+    h = jnp.asarray(thickness, dtype=jnp.float64)
+    bed_arr = jnp.asarray(bed_topography, dtype=jnp.float64)
+    lower = lower_surface(h, bed_arr, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    elev_all = lower + h
+    elev_p = jnp.append(elev_all, jnp.inf)
+    h_p = jnp.append(h, 0.0)
+    cm = jnp.asarray(cell_mask, dtype=jnp.int64)
+    dynamic_p = jnp.append(cm & MASK_DYNAMIC_ICE != 0, False)
+    tgt_j = jnp.asarray(tgt)
+    coc = jnp.asarray(adj.cells_on_cell)
+    neigh = coc[tgt_j]
+    in_range = jnp.arange(coc.shape[1])[None, :] < jnp.asarray(adj.n_edges_on_cell)[tgt_j][:, None]
+    eligible = in_range & (neigh < adj.n_cells) & dynamic_p[neigh]
+    s = jnp.where(eligible, elev_p[jnp.asarray(neigh)], jnp.inf)
+    m = jnp.min(s, axis=1)
+    all_neigh = jnp.asarray(adj.cells_on_cell)
+    all_in_range = jnp.arange(all_neigh.shape[1])[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    all_valid = all_in_range & (all_neigh < adj.n_cells)
+    elev_pad0 = jnp.append(elev_all, 0.0)
+    jac_s = jnp.max(jnp.where(all_valid, jnp.abs(elev_pad0[all_neigh] - elev_all[:, None]), 0.0), axis=1)
+    jac_p = jnp.append(jac_s, 0.0)
+    w = jnp.max(jnp.where(eligible, jac_p[jnp.asarray(neigh)], 0.0), axis=1)
+    if width is not None:
+        w = jnp.broadcast_to(jnp.asarray(width, dtype=w.dtype), w.shape)
+    gap = jnp.where(eligible, m[:, None] + 0.5 * w[:, None] - s, -1.0)
+    raw = jnp.where(eligible, compact_ramp(gap, jnp.broadcast_to(w[:, None], gap.shape)), 0.0)
+    total = jnp.sum(raw, axis=1)
+    live = total > 0.0
+    weights = jnp.where(live[:, None], raw / jnp.where(live[:, None], total[:, None], 1.0), 0.0)
+    slot = jnp.argmin(s, axis=1)
+    onehot = jax.nn.one_hot(slot, neigh.shape[1], dtype=jnp.float64)
+    weights = jnp.where(live[:, None], weights, onehot)
+    elev_t = jnp.sum(weights * jnp.where(eligible, elev_p[jnp.asarray(neigh)], 0.0), axis=1)
+    thick_t = jnp.sum(weights * jnp.where(eligible, h_p[jnp.asarray(neigh)], 0.0), axis=1)
+    thick_t = jnp.minimum(thick_t, elev_t - bed_arr[jnp.asarray(tgt)])
+    thick_t = jnp.minimum(thick_t, rho_ocean / (rho_ocean - rho_ice) * elev_t)
+    tiny = thick_t < eps
+    elev_floor = jnp.maximum(bed_arr[jnp.asarray(tgt)] + eps, (1.0 - rho_ice / rho_ocean) * eps)
+    thick_out = jnp.where(tiny, eps, thick_t)
+    elev_out = jnp.where(tiny, elev_floor, elev_t)
+    return (thick_out, elev_out)
+
+def fem_geometry_columns(adj: MaskAdjacency, thickness, bed_topography, cell_mask, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, eps_km: float=MIN_THICKNESS_M / 1000.0, selection: FemGeometrySelection | None=None, extension_softmin: bool=False) -> tuple[jax.Array, jax.Array]:
+    h = jnp.asarray(thickness, dtype=jnp.float64)
+    bed = jnp.asarray(bed_topography, dtype=jnp.float64)
+    lower = lower_surface(h, bed, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+    thick = jnp.maximum(h / 1000.0, eps_km)
+    elev = lower / 1000.0 + thick
+    bed_km = bed / 1000.0
+    sel = fem_geometry_selection(adj, thickness, bed_topography, cell_mask, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level) if selection is None else selection
+    ext = sel.extension
+    if ext.target.size and extension_softmin:
+        t_m, e_m = marine_extension_softmin_fields(adj, h, bed, ext, cell_mask, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+        thick = thick.at[ext.target].set(t_m / 1000.0)
+        elev = elev.at[ext.target].set(e_m / 1000.0)
+    elif ext.target.size:
+        n_cells = int(adj.n_cells)
+        if isinstance(ext.target, jax.core.Tracer) or isinstance(ext.source, jax.core.Tracer):
+            _idx = jnp.asarray(ext.target)
+            src_full = jnp.arange(n_cells, dtype=jnp.int64).at[_idx].set(jnp.asarray(ext.source))
+            is_tgt = jnp.zeros(n_cells, dtype=bool).at[_idx].set(True)
+        else:
+            tgt_np = np.asarray(ext.target, dtype=np.int64)
+            src_np = np.asarray(ext.source, dtype=np.int64)
+            in_range = tgt_np < n_cells
+            tgt_np, src_np = (tgt_np[in_range], src_np[in_range])
+            src_full = np.arange(n_cells, dtype=np.int64)
+            src_full[tgt_np] = src_np
+            is_tgt = np.zeros(n_cells, dtype=bool)
+            is_tgt[tgt_np] = True
+        t_m, e_m = extended_margin_fields(h, bed, MarineExtension(target=np.arange(n_cells, dtype=np.int64), source=src_full), rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)
+        thick = jnp.where(is_tgt, t_m / 1000.0, thick)
+        elev = jnp.where(is_tgt, e_m / 1000.0, elev)
+    thick = jnp.where(jnp.asarray(sel.orphan), 3.0 * eps_km, thick)
+    elev = jnp.where(jnp.asarray(sel.orphan), (1.0 - rho_ice / rho_ocean) * (3.0 * eps_km), elev)
+    thick = jnp.where(jnp.asarray(sel.nonmarine), eps_km, thick)
+    elev = jnp.where(jnp.asarray(sel.nonmarine), bed_km + eps_km, elev)
+    return (thick, elev)
+
+def uphill_margin_edges(adj: MaskAdjacency, thickness, bed_topography, cell_mask, edge_mask, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0) -> np.ndarray:
+    upper = np.asarray(lower_surface(thickness, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)) + np.asarray(thickness, dtype=np.float64)
+    upper_p = np.append(upper, 0.0)
+    dynamic_p = np.append(np.asarray(cell_mask, dtype=np.int64) & MASK_DYNAMIC_ICE != 0, False)
+    c0, c1 = (adj.cells_on_edge[:, 0], adj.cells_on_edge[:, 1])
+    dynamic_margin = np.asarray(edge_mask, dtype=np.int64) & MASK_DYNAMIC_MARGIN != 0
+    uphill = dynamic_p[c0] & (upper_p[c1] > upper_p[c0]) | dynamic_p[c1] & (upper_p[c0] > upper_p[c1])
+    return dynamic_margin & uphill
+
+@jax.jit
+def _capped_cells(u: jax.Array, cap2: float) -> 'tuple[jax.Array, jax.Array, jax.Array]':
+    m2 = u[:, 0, 0] ** 2 + u[:, 0, 1] ** 2
+    for k in range(1, u.shape[1]):
+        m2 = jnp.maximum(m2, u[:, k, 0] ** 2 + u[:, k, 1] ** 2)
+    capped = m2 > cap2
+    return (m2, capped, jnp.any(capped))
+
+def limit_fast_ice(seed_uv, u_edge, *, edge_cells: np.ndarray, edge_interp, layer_fractions, cap: float, u_layer=None, basal_friction_flux=None, max_touched_edges: 'int | None'=None, edge_rows=None):
+    from jaxmali.mesh.fem import EdgeInterp, apply_edge_projection, depth_average
+    u = jnp.asarray(seed_uv)
+    m2, capped, binds = _capped_cells(u, cap * cap)
+    if not isinstance(binds, jax.core.Tracer) and (not bool(binds)):
+        return (u, jnp.asarray(u_edge), u_layer, basal_friction_flux)
+    s = jnp.where(capped, cap / jnp.sqrt(jnp.where(capped, m2, 1.0)), 1.0)
+    ec = jnp.asarray(edge_cells)
+    fr = np.asarray(layer_fractions)
+    n_edges = ec.shape[0]
+    n_max = min(n_edges, max(1024, -(-n_edges // 32))) if max_touched_edges is None else int(max_touched_edges)
+    n_lay = 0 if u_layer is None else jnp.shape(u_layer)[0]
+    spare = n_edges + jnp.arange(n_max, dtype=jnp.int32)
+
+    def _touched_ratios(_):
+        c1, c2 = (ec[:, 0], ec[:, 1])
+        touched = capped[c1] | capped[c2]
+        n_touched = jnp.sum(touched)
+        sel = jnp.nonzero(touched, size=n_max, fill_value=0)[0].astype(jnp.int32)
+        slot = jnp.arange(n_max) < n_touched
+        e1, e2 = (c1[sel], c2[sel])
+        rows = sel if edge_rows is None else jnp.asarray(edge_rows)[sel]
+
+        def _speed(cells):
+            uc = u[cells]
+            sp2 = uc[..., 0] ** 2 + uc[..., 1] ** 2
+            moving = sp2 > 0.0
+            return jnp.where(moving, jnp.sqrt(jnp.where(moving, sp2, 1.0)), 0.0)
+        v1, v2 = (_speed(e1), _speed(e2))
+        den = v1 + v2
+        scaled = slot[:, None] & (den > 0.0)
+        factor = jnp.where(scaled, (s[e1][:, None] * v1 + s[e2][:, None] * v2) / jnp.where(scaled, den, 1.0), 1.0)
+        nv = apply_edge_projection(EdgeInterp(*(jnp.asarray(a)[rows] for a in edge_interp)), u[..., 0], u[..., 1])
+        nv_cap = nv * factor
+
+        def _ratio(num, den_):
+            live = slot & (den_ != 0.0)
+            return jnp.where(live, num / jnp.where(live, den_, 1.0), 1.0)
+        refused = jnp.where(n_touched > n_max, jnp.nan, 1.0)
+        r_edge = _ratio(depth_average(nv_cap, fr), depth_average(nv, fr)) * refused
+        lay = 0.5 * (nv[:, :-1] + nv[:, 1:])
+        lay_cap = 0.5 * (nv_cap[:, :-1] + nv_cap[:, 1:])
+        r_layer = jnp.stack([_ratio(lay_cap[:, j], lay[:, j]) for j in range(n_lay)]) * refused if n_lay else jnp.ones((0, n_max))
+        return (jnp.where(slot, sel, spare), r_edge, r_layer)
+    idx, r_edge, r_layer = jax.lax.cond(jnp.any(capped), _touched_ratios, lambda _: (spare, jnp.ones((n_max,)), jnp.ones((n_lay, n_max))), None)
+    seed_out = jnp.where(capped[:, None, None], u * s[:, None, None], u)
+    u_edge_out = jnp.asarray(u_edge).at[idx].multiply(r_edge, mode='drop', unique_indices=True)
+    u_layer_out = None
+    if u_layer is not None:
+        u_layer_out = jnp.asarray(u_layer).at[:, idx].multiply(r_layer, mode='drop', unique_indices=True)
+    fric_out = None
+    if basal_friction_flux is not None:
+        q = jnp.asarray(basal_friction_flux)
+        fric_out = jnp.where(capped, q * s * s, q)
+    return (seed_out, u_edge_out, u_layer_out, fric_out)
+
+def uphill_margin_fraction(adj: MaskAdjacency, thickness, bed_topography, cell_fraction, margin, *, rho_ice: float, rho_ocean: float, sea_level: float=0.0, width=None):
+    h = jnp.asarray(thickness, dtype=jnp.float64)
+    upper = jnp.asarray(lower_surface(h, bed_topography, rho_ice=rho_ice, rho_ocean=rho_ocean, sea_level=sea_level)) + h
+    neigh = jnp.asarray(adj.cells_on_cell)
+    in_range = jnp.arange(neigh.shape[1])[None, :] < jnp.asarray(adj.n_edges_on_cell)[:, None]
+    upper_p = jnp.append(upper, 0.0)
+    diff = jnp.where(in_range, jnp.abs(upper_p[neigh] - upper[:, None]), 0.0)
+    w_cell = jnp.max(diff, axis=1)
+    if width is not None:
+        w_cell = jnp.broadcast_to(jnp.asarray(width, dtype=w_cell.dtype), w_cell.shape)
+    w_p = jnp.append(w_cell, 0.0)
+    frac_p = jnp.append(jnp.asarray(cell_fraction, dtype=jnp.float64), 0.0)
+    c0 = jnp.asarray(adj.cells_on_edge[:, 0])
+    c1 = jnp.asarray(adj.cells_on_edge[:, 1])
+    w_e = jnp.maximum(w_p[c0], w_p[c1])
+    gap = upper_p[c1] - upper_p[c0]
+    up = jnp.maximum(frac_p[c0] * compact_ramp(gap, w_e), frac_p[c1] * compact_ramp(-gap, w_e))
+    return jnp.asarray(margin, dtype=up.dtype) * up
+
+def lateral_margin_fraction(cell_fraction, vertex_fraction, own_vertex, across_vertex, edge_cells, not_diri, valid):
+    fc = jnp.asarray(cell_fraction, dtype=jnp.float64)
+    fv = jnp.concatenate([jnp.asarray(vertex_fraction, dtype=jnp.float64), jnp.zeros(1, dtype=jnp.float64)])
+    own = fv[jnp.asarray(own_vertex)]
+    across = fv[jnp.asarray(across_vertex)]
+    edge_f = fc[jnp.asarray(edge_cells)]
+    cond = jnp.max((1.0 - edge_f) * jnp.asarray(not_diri, dtype=jnp.float64), axis=1)
+    return own * (1.0 - across) * cond * jnp.asarray(valid, dtype=jnp.float64)

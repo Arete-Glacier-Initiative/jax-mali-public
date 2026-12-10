@@ -1,0 +1,217 @@
+{
+ "because": null,
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "constant_1.deck": "|u1:(9687,):837f2f8359824226e5e7b17c2b1bb1d2",
+   "constant_1.namelist": "|u1:(9427,):8a2db132aea09c3877befe268b4c714a",
+   "constant_1.output.uReconstructX": "<f8:(1105, 11):3611634e232cc485d9736e3c86bdb86d",
+   "constant_1.output.uReconstructY": "<f8:(1105, 11):f6fe66fa9c404b8a0b418d8aee409b7f",
+   "constant_1.rhs.000": "<f8:(24156,):57c6a8aff74d6c0a91104f051fe821b8",
+   "constant_1.rhs.001": "<f8:(24156,):7c886175abb524a80284ce2c9d7b647d",
+   "constant_1.rhs_map": "<i8:(48312,):6ee2f0e64fed878840ac71d819603c54",
+   "constant_1.sol.000": "<f8:(24156,):555920a41ec540f88ef45c4cf46ef3ac",
+   "constant_1.sol.001": "<f8:(24156,):73a76054b14cb509b655256753c1f4e4",
+   "constant_1p7.deck": "|u1:(9687,):15c3f6ae23cefd15315a7a16ae1e2ef9",
+   "constant_1p7.namelist": "|u1:(9427,):8a2db132aea09c3877befe268b4c714a",
+   "constant_1p7.output.uReconstructX": "<f8:(1105, 11):3611634e232cc485d9736e3c86bdb86d",
+   "constant_1p7.output.uReconstructY": "<f8:(1105, 11):f6fe66fa9c404b8a0b418d8aee409b7f",
+   "constant_1p7.rhs.000": "<f8:(24156,):57c6a8aff74d6c0a91104f051fe821b8",
+   "constant_1p7.rhs.001": "<f8:(24156,):7c886175abb524a80284ce2c9d7b647d",
+   "constant_1p7.rhs_map": "<i8:(48312,):6ee2f0e64fed878840ac71d819603c54",
+   "constant_1p7.sol.000": "<f8:(24156,):555920a41ec540f88ef45c4cf46ef3ac",
+   "constant_1p7.sol.001": "<f8:(24156,):73a76054b14cb509b655256753c1f4e4",
+   "field.deck": "|u1:(9650,):23181c8c6ec499f193a40425e0a291fe",
+   "field.namelist": "|u1:(9427,):8a2db132aea09c3877befe268b4c714a",
+   "field.output.uReconstructX": "<f8:(1105, 11):02cd0d19f9273b671c9aada7d6fd30fd",
+   "field.output.uReconstructY": "<f8:(1105, 11):6cdfe42ca3a55c8cc24c2ab5e28977d3",
+   "field.rhs.000": "<f8:(24156,):57c6a8aff74d6c0a91104f051fe821b8",
+   "field.rhs.001": "<f8:(24156,):8b6b17931e0a6442b9976b9bd38c5fbe",
+   "field.rhs_map": "<i8:(48312,):6ee2f0e64fed878840ac71d819603c54",
+   "field.sol.000": "<f8:(24156,):555920a41ec540f88ef45c4cf46ef3ac",
+   "field.sol.001": "<f8:(24156,):ad5cd883bf07eceeaaa1b87e39056572",
+   "grid.bedTopography": "<f8:(1105,):7767ef48fb61d697594e7fbdb7166218",
+   "grid.cellsOnCell": "<i4:(1105, 6):9dd5c1db3d07a305d7629d71758a77c4",
+   "grid.cellsOnEdge": "<i4:(3510, 2):f3ce9012049aca251d8937f227899f0c",
+   "grid.cellsOnVertex": "<i4:(2406, 3):dde05119df02d16a8ddcf43581c9a571",
+   "grid.dirichletVelocityMask": "<i4:(1105, 11):5915a65352fe727fbd8c06eb79fa3baf",
+   "grid.effectivePressure": "<f8:(1105,):2833347767e648d2d6fd6903ced42ce2",
+   "grid.layerThicknessFractions": "<f8:(10,):9f1d71c21848b529f61bd2b06f4f0481",
+   "grid.muFriction": "<f8:(1105,):524fe0412bace7330da939fafcc7f863",
+   "grid.nEdgesOnCell": "<i4:(1105,):4f8e42562f1f662e085123b93dd8d5ec",
+   "grid.stiffnessFactor": "<f8:(1105,):2833347767e648d2d6fd6903ced42ce2",
+   "grid.temperature": "<f8:(1105, 10):6abf21311fcfd23a62e1c0aea70de804",
+   "grid.thickness": "<f8:(1105,):8b9c47529e325f776f12a6f3d3447301",
+   "grid.uReconstructX": "<f8:(1105, 11):f41a1ffe9815ec19990e9c25df5a74b1",
+   "grid.uReconstructY": "<f8:(1105, 11):f41a1ffe9815ec19990e9c25df5a74b1",
+   "grid.verticesOnCell": "<i4:(1105, 6):30686ac9e8d45814e6efe4af329e84c1",
+   "grid.verticesOnEdge": "<i4:(3510, 2):b99edee6483c6bdd0a90b45f440dda69",
+   "grid.xCell": "<f8:(1105,):6ad4b85e5e7798bb3931445fdbd98c63",
+   "grid.xVertex": "<f8:(2406,):28ecb8c39ad321e357641335fd760b05",
+   "grid.yCell": "<f8:(1105,):9917cb33227275b75390adae8949111a",
+   "grid.yVertex": "<f8:(2406,):8a1482362ba4e8d88f19c01a942bf434"
+  },
+  "grid_dims": {
+   "bedTopography": [
+    "Time",
+    "nCells"
+   ],
+   "cellsOnCell": [
+    "nCells",
+    "maxEdges"
+   ],
+   "cellsOnEdge": [
+    "nEdges",
+    "TWO"
+   ],
+   "cellsOnVertex": [
+    "nVertices",
+    "vertexDegree"
+   ],
+   "dirichletVelocityMask": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "effectivePressure": [
+    "Time",
+    "nCells"
+   ],
+   "layerThicknessFractions": [
+    "nVertLevels"
+   ],
+   "muFriction": [
+    "Time",
+    "nCells"
+   ],
+   "nEdgesOnCell": [
+    "nCells"
+   ],
+   "stiffnessFactor": [
+    "Time",
+    "nCells"
+   ],
+   "temperature": [
+    "Time",
+    "nCells",
+    "nVertLevels"
+   ],
+   "thickness": [
+    "Time",
+    "nCells"
+   ],
+   "uReconstructX": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "uReconstructY": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "verticesOnCell": [
+    "nCells",
+    "maxEdges"
+   ],
+   "verticesOnEdge": [
+    "nEdges",
+    "TWO"
+   ],
+   "xCell": [
+    "nCells"
+   ],
+   "xVertex": [
+    "nVertices"
+   ],
+   "yCell": [
+    "nCells"
+   ],
+   "yVertex": [
+    "nVertices"
+   ]
+  },
+  "passes": {
+   "constant_1": {
+    "directory": "owed1/r1/at/at_nodal_const_8km",
+    "files_sha256": {
+     "albany_input.yaml": "837f2f8359824226e5e7b17c2b1bb1d256ff14240de79ebda1cc67768747ea78",
+     "landice_grid.nc": "7c9642c538a744b3148cf0760dd3b93e3cb2590af08039bfa68abe47aa408a9d",
+     "namelist.landice": "8a2db132aea09c3877befe268b4c714a9fb3c28a6a9fb38c08932cefe11d7f80",
+     "output.nc": "2cab79f2d901d78069aec665d4d1acb4ea46b44f6d6be99eee675aec4937143b",
+     "rhs-000.mm": "7075315f33c4c52edf5a9f6df1bfd0c51b64fb05d8bfbc3c747e775f6ed0bf96",
+     "rhs-001.mm": "1119bc742028a3e07d5013d24787954edca344e918226016d312eeb71e0181d1",
+     "rhs_map-000.mm": "6b95ee1ef06641413d2aa7485ef4a5c130d9ad7a823a2cd7504e633dffaa8169",
+     "sol-000.mm": "21f34fe59653492961cfe617d81a565aa60db9d21492c3364436b6a4c04f84a9",
+     "sol-001.mm": "ad1156a28f203946a849ee3f5d2af516378b4e6db32ec6245f0ee8530420998e"
+    },
+    "git_version": "v2.0.0-beta.3-40502-gfab1754df3",
+    "harness": {
+     "author_assembly_truth.py": "820499f815aa9bae",
+     "run_staged.sh": "8e49bb3b046a1da4",
+     "settings.sh": "c038c8a357d55c2d"
+    },
+    "options": {
+     "config_ice_density": "918.0",
+     "config_use_glp": ".false.",
+     "config_velocity_solver": "'FO'"
+    }
+   },
+   "constant_1p7": {
+    "directory": "owed3/r1/at/at_nodal_const17_8km",
+    "files_sha256": {
+     "albany_input.yaml": "15c3f6ae23cefd15315a7a16ae1e2ef9dc181149d0543c1286087ebe377250e0",
+     "landice_grid.nc": "7c9642c538a744b3148cf0760dd3b93e3cb2590af08039bfa68abe47aa408a9d",
+     "namelist.landice": "8a2db132aea09c3877befe268b4c714a9fb3c28a6a9fb38c08932cefe11d7f80",
+     "output.nc": "2cab79f2d901d78069aec665d4d1acb4ea46b44f6d6be99eee675aec4937143b",
+     "rhs-000.mm": "7075315f33c4c52edf5a9f6df1bfd0c51b64fb05d8bfbc3c747e775f6ed0bf96",
+     "rhs-001.mm": "1119bc742028a3e07d5013d24787954edca344e918226016d312eeb71e0181d1",
+     "rhs_map-000.mm": "6b95ee1ef06641413d2aa7485ef4a5c130d9ad7a823a2cd7504e633dffaa8169",
+     "sol-000.mm": "21f34fe59653492961cfe617d81a565aa60db9d21492c3364436b6a4c04f84a9",
+     "sol-001.mm": "ad1156a28f203946a849ee3f5d2af516378b4e6db32ec6245f0ee8530420998e"
+    },
+    "git_version": "v2.0.0-beta.3-40502-gfab1754df3",
+    "harness": {
+     "author_assembly_truth.py": "12a89e0e3a712539",
+     "run_staged.sh": "8e49bb3b046a1da4",
+     "settings.sh": "c038c8a357d55c2d"
+    },
+    "options": {
+     "config_ice_density": "918.0",
+     "config_use_glp": ".false.",
+     "config_velocity_solver": "'FO'"
+    }
+   },
+   "field": {
+    "directory": "owed1/r1/at/at_nodal_field_8km",
+    "files_sha256": {
+     "albany_input.yaml": "23181c8c6ec499f193a40425e0a291febbd18fe5888209a8e0029ba20896f8de",
+     "landice_grid.nc": "7c9642c538a744b3148cf0760dd3b93e3cb2590af08039bfa68abe47aa408a9d",
+     "namelist.landice": "8a2db132aea09c3877befe268b4c714a9fb3c28a6a9fb38c08932cefe11d7f80",
+     "output.nc": "1bf2a466ea7d5a9357ee975705ffd6936e92df49dd89b5cf06e87d647ab10615",
+     "rhs-000.mm": "7075315f33c4c52edf5a9f6df1bfd0c51b64fb05d8bfbc3c747e775f6ed0bf96",
+     "rhs-001.mm": "0b4f10e4bd7b6a8fc1e5e50653bc84025d45bbf55a9b28385297737c64ff8ff2",
+     "rhs_map-000.mm": "6b95ee1ef06641413d2aa7485ef4a5c130d9ad7a823a2cd7504e633dffaa8169",
+     "sol-000.mm": "21f34fe59653492961cfe617d81a565aa60db9d21492c3364436b6a4c04f84a9",
+     "sol-001.mm": "1bc0857b4268172f2b3e10300fd6d7939f7030a67c3ecf46701b941771aea4d2"
+    },
+    "git_version": "v2.0.0-beta.3-40502-gfab1754df3",
+    "harness": {
+     "author_assembly_truth.py": "820499f815aa9bae",
+     "run_staged.sh": "8e49bb3b046a1da4",
+     "settings.sh": "c038c8a357d55c2d"
+    },
+    "options": {
+     "config_ice_density": "918.0",
+     "config_use_glp": ".false.",
+     "config_velocity_solver": "'FO'"
+    }
+   }
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  }
+ },
+ "tree_state": ""
+}

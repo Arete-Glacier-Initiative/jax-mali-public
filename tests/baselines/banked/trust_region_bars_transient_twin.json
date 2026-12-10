@@ -1,0 +1,485 @@
+{
+ "what": "Gauss-Newton's transient bar: the transient inversion of the humboldt twin (tests/petsc/fo_inversion_twins.py's two_year_twin_case on transient_twin_case, the assemblytruth_humboldt3km case at mu 0.6 of its friction, two years at two steps a year, observed at offsets 1 and 2 under the objective's time normalisation; the driver's --prior case --node-kind primitive --step-capacity 8) at np 1, three accepted steps, at the shipped configuration, on three boots. The first boot's arm is the bar and the others its spread; the first boot's arm again with the replaced per-state store (--linearization-held all --linearization-scope all) is the memory ratchet's control on what the store holds (on this case the store's bytes are inside the boots' band, so the summed peak's control is an injection, tests/unit/optimize_bars.py). Each arm's meta.txt is banked under `metas`, its host, its run's directories and its commit's subject removed and every figure is transcribed from it, the step checkpoint from the arm's tree (no meta line records it); tests/unit/test_optimize_methods.py holds each figure to its meta and the bar's configuration to the one the code resolves. The twin gate's readings stay in trust_region_bars.json, which the twin gate banks to.",
+ "because": "a bar is made on a fixture the repository holds: the transient bar of trust_region_bars.json was made on a study case, and that bank keeps the twin gate's readings",
+ "arm": "fo_inversion_twins.run(case, out, '--prior', 'case', '--node-kind', 'primitive', '--invert', 'gauss-newton', '--iters', '3', '--step-capacity', '8') on two_year_twin_case(transient_twin_case(<assemblytruth_humboldt3km bundle>, one), case)",
+ "bars": {
+  "gauss-newton": {
+   "arm": "twin_tbar_gn_b1",
+   "legs": [
+    {
+     "arm": "twin_tbar_gn_b1",
+     "boot": "fc6d19f8-e7ef-4e4c-800a-55b4a2eae049",
+     "commit": "c54e5d98",
+     "source": "meta",
+     "evaluations": 4,
+     "hvp": 5,
+     "newton": 129,
+     "ksp": 887,
+     "wall_s": 108.5
+    }
+   ],
+   "commit": "c54e5d98",
+   "boot": "fc6d19f8-e7ef-4e4c-800a-55b4a2eae049",
+   "np": 1,
+   "case_files_sha256": {
+    "albany_input.yaml": "866860c32fabd96a5b6541557f2eb91aaf11fd601fd52fcbd316f34dc2edfddb",
+    "landice_grid.nc": "c865d883d09fcc4f710000d259c9f49e4ab99c7833ba6f423d96619545520522",
+    "melt_params.nc": "98f2fb4cb8ae34b0efa6ce83855becb831221536478f4701824fcb014823b2df",
+    "namelist.jaxmali": "fd827230bc3539f12dffe19c16e3809d1e3344ac7e0cc11315a1bb5f61cf2675",
+    "namelist.landice": "c24675f01474cf93aefa2071868edb9f60058eb4f83e6e533e8a87123922f796",
+    "streams.landice": "c38de8b2196fd0b81782bf45adea69c22b81ce1fa2ed7b0303a8cece3af87f8c",
+    "tf.nc": "f9c2e522d5008bd31673e3387a3cd7a7a4ac1624c0aa2424ad1993b849a8aeab",
+    "velocity_epochs.nc": "4d1e0a4b8f3db6f11af547675094c497ab8e84a96229016bdd692ab4d00b1d42"
+   },
+   "observations_line": "observations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0",
+   "epochs": [
+    1,
+    2
+   ],
+   "offsets": [
+    1,
+    2
+   ],
+   "normalisation": "time_mean",
+   "velocity_support": "dynamic",
+   "step_capacity": 8,
+   "stop_rule": {
+    "stall_window": null,
+    "stall_rel": null,
+    "iters": 3
+   },
+   "inner_solve": {
+    "cg_budget": "hybrid",
+    "cg_forcing": "0.5",
+    "cg_forcing_ref": "predicted_held",
+    "cg_model_eta": "0.5",
+    "cg_record": "False",
+    "cg_recycle": "0",
+    "cg_reorth": "none",
+    "cg_stop": "forcing",
+    "hybrid_length": "growth",
+    "linearization": "held",
+    "lowrank_oversample": "10",
+    "lowrank_rank": "0",
+    "lowrank_seed": "0",
+    "max_cg": "20",
+    "radius": "1.0",
+    "ratio_product": "accumulated",
+    "region_norm": "euclidean"
+   },
+   "outer_loop": {
+    "discontinuity": "none",
+    "forcing": "column",
+    "globalization": "trust_region",
+    "resolve_products": "recomputed"
+   },
+   "newton_misfit_form": "curvature",
+   "operator_configuration": {
+    "fo_adjoint_rtol": "1e-09",
+    "fo_backward_fusion": "fused",
+    "fo_capacity": "one_ring",
+    "fo_coarse_prolongator": "options",
+    "fo_derivative_elem_block": "32",
+    "fo_derivative_preconditioner": "own",
+    "fo_failed_solve_krylov": "gmres",
+    "fo_flow_rate_branches": "shared",
+    "fo_forward_preconditioner": "krylov",
+    "fo_heating_payload": "whole",
+    "fo_heating_u_dirichlet": "installed",
+    "fo_heating_u_payload": "whole",
+    "fo_heating_verdict": "identity",
+    "fo_hvp_spelling": "retained",
+    "fo_jacobian_retain": "directed",
+    "fo_jacobian_retention": "refill",
+    "fo_kernel_placement": "ambient",
+    "fo_linearization_held": "lean",
+    "fo_linearization_retention": "per_state",
+    "fo_linearization_scope": "current",
+    "fo_output_pushforward": "apply",
+    "fo_solution_retention": "hold_across_calls",
+    "fo_store_install": "skip_when_held",
+    "fo_tangent_spelling": "retained",
+    "fo_thermal_second_order": "superposed",
+    "node_kind": "primitive"
+   },
+   "store_bounds_mb": {
+    "u_store": 256,
+    "tangent_stash": 256,
+    "jac_store": 96,
+    "lin_store": 4096
+   },
+   "jacobian_retain": "directed",
+   "gn_forward": "shared",
+   "step_checkpoint": true,
+   "J": 9.291460813,
+   "cost_path": {
+    "J0": 37.05196134,
+    "final": 9.291460813
+   },
+   "iters": 3,
+   "accepted_steps": 3,
+   "evaluations": 4,
+   "hvp": 5,
+   "newton": 129,
+   "ksp": 887,
+   "negcurv": 0,
+   "second_order": 0,
+   "fallback": 0,
+   "wall_s": 108.5,
+   "memory": {
+    "peak_rss_sum_mb": 3310.0,
+    "store": {
+     "held": "lean",
+     "scope": "current",
+     "entries": 4,
+     "inserts": 16,
+     "evictions": 12,
+     "hits": 30,
+     "states_per_walk": 4
+    },
+    "replaced": {
+     "arm": "twin_tbar_gn_all_b1",
+     "what": "the replaced per-state store, all / all: what the store holds",
+     "boot": "fc6d19f8-e7ef-4e4c-800a-55b4a2eae049",
+     "step_capacity": 8,
+     "peak_rss_sum_mb": 3282.7,
+     "store": {
+      "held": "all",
+      "scope": "all",
+      "entries": 16,
+      "inserts": 16,
+      "evictions": 0,
+      "hits": 30,
+      "states_per_walk": 4
+     },
+     "meta_sha256": "ec5d29178444363a778de2a0f82037eb69832ff650516026555cc671d4c1724d"
+    },
+    "ratchets": [
+     {
+      "ceiling_mb": 3582.4,
+      "arms": [
+       "twin_tbar_gn_b1",
+       "twin_tbar_gn_b2",
+       "twin_tbar_gn_b3"
+      ],
+      "boots": [
+       "fc6d19f8-e7ef-4e4c-800a-55b4a2eae049",
+       "e64502bd-7bcf-4102-b373-41952a8310d2",
+       "64bd4fa2-7b28-4cd1-b94f-d0ed51ebb5da"
+      ],
+      "readings_mb": [
+       3310.0,
+       3429.7,
+       3443.5
+      ]
+     }
+    ]
+   },
+   "meta_sha256": "647eeb04aa6177680254fa571c8b53016b7f26e35c716de5be5adb7cacd9f570"
+  }
+ },
+ "spread": {
+  "gauss-newton/boots": [
+   {
+    "arm": "twin_tbar_gn_b2",
+    "legs": [
+     {
+      "arm": "twin_tbar_gn_b2",
+      "boot": "e64502bd-7bcf-4102-b373-41952a8310d2",
+      "commit": "c54e5d98",
+      "source": "meta",
+      "evaluations": 4,
+      "hvp": 5,
+      "newton": 129,
+      "ksp": 887,
+      "wall_s": 109.7
+     }
+    ],
+    "commit": "c54e5d98",
+    "boot": "e64502bd-7bcf-4102-b373-41952a8310d2",
+    "np": 1,
+    "case_files_sha256": {
+     "albany_input.yaml": "866860c32fabd96a5b6541557f2eb91aaf11fd601fd52fcbd316f34dc2edfddb",
+     "landice_grid.nc": "c865d883d09fcc4f710000d259c9f49e4ab99c7833ba6f423d96619545520522",
+     "melt_params.nc": "98f2fb4cb8ae34b0efa6ce83855becb831221536478f4701824fcb014823b2df",
+     "namelist.jaxmali": "fd827230bc3539f12dffe19c16e3809d1e3344ac7e0cc11315a1bb5f61cf2675",
+     "namelist.landice": "c24675f01474cf93aefa2071868edb9f60058eb4f83e6e533e8a87123922f796",
+     "streams.landice": "c38de8b2196fd0b81782bf45adea69c22b81ce1fa2ed7b0303a8cece3af87f8c",
+     "tf.nc": "f9c2e522d5008bd31673e3387a3cd7a7a4ac1624c0aa2424ad1993b849a8aeab",
+     "velocity_epochs.nc": "4d1e0a4b8f3db6f11af547675094c497ab8e84a96229016bdd692ab4d00b1d42"
+    },
+    "observations_line": "observations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0",
+    "epochs": [
+     1,
+     2
+    ],
+    "offsets": [
+     1,
+     2
+    ],
+    "normalisation": "time_mean",
+    "velocity_support": "dynamic",
+    "step_capacity": 8,
+    "stop_rule": {
+     "stall_window": null,
+     "stall_rel": null,
+     "iters": 3
+    },
+    "inner_solve": {
+     "cg_budget": "hybrid",
+     "cg_forcing": "0.5",
+     "cg_forcing_ref": "predicted_held",
+     "cg_model_eta": "0.5",
+     "cg_record": "False",
+     "cg_recycle": "0",
+     "cg_reorth": "none",
+     "cg_stop": "forcing",
+     "hybrid_length": "growth",
+     "linearization": "held",
+     "lowrank_oversample": "10",
+     "lowrank_rank": "0",
+     "lowrank_seed": "0",
+     "max_cg": "20",
+     "radius": "1.0",
+     "ratio_product": "accumulated",
+     "region_norm": "euclidean"
+    },
+    "outer_loop": {
+     "discontinuity": "none",
+     "forcing": "column",
+     "globalization": "trust_region",
+     "resolve_products": "recomputed"
+    },
+    "newton_misfit_form": "curvature",
+    "operator_configuration": {
+     "fo_adjoint_rtol": "1e-09",
+     "fo_backward_fusion": "fused",
+     "fo_capacity": "one_ring",
+     "fo_coarse_prolongator": "options",
+     "fo_derivative_elem_block": "32",
+     "fo_derivative_preconditioner": "own",
+     "fo_failed_solve_krylov": "gmres",
+     "fo_flow_rate_branches": "shared",
+     "fo_forward_preconditioner": "krylov",
+     "fo_heating_payload": "whole",
+     "fo_heating_u_dirichlet": "installed",
+     "fo_heating_u_payload": "whole",
+     "fo_heating_verdict": "identity",
+     "fo_hvp_spelling": "retained",
+     "fo_jacobian_retain": "directed",
+     "fo_jacobian_retention": "refill",
+     "fo_kernel_placement": "ambient",
+     "fo_linearization_held": "lean",
+     "fo_linearization_retention": "per_state",
+     "fo_linearization_scope": "current",
+     "fo_output_pushforward": "apply",
+     "fo_solution_retention": "hold_across_calls",
+     "fo_store_install": "skip_when_held",
+     "fo_tangent_spelling": "retained",
+     "fo_thermal_second_order": "superposed",
+     "node_kind": "primitive"
+    },
+    "store_bounds_mb": {
+     "u_store": 256,
+     "tangent_stash": 256,
+     "jac_store": 96,
+     "lin_store": 4096
+    },
+    "jacobian_retain": "directed",
+    "gn_forward": "shared",
+    "step_checkpoint": true,
+    "J": 9.291460813,
+    "cost_path": {
+     "J0": 37.05196134,
+     "final": 9.291460813
+    },
+    "iters": 3,
+    "accepted_steps": 3,
+    "evaluations": 4,
+    "hvp": 5,
+    "newton": 129,
+    "ksp": 887,
+    "negcurv": 0,
+    "second_order": 0,
+    "fallback": 0,
+    "wall_s": 109.7,
+    "memory": {
+     "peak_rss_sum_mb": 3429.7,
+     "store": {
+      "held": "lean",
+      "scope": "current",
+      "entries": 4,
+      "inserts": 16,
+      "evictions": 12,
+      "hits": 30,
+      "states_per_walk": 4
+     }
+    },
+    "meta_sha256": "b818b1b4f5f41ac004d13cad7f738a3f28752f527b18e9bdba4acbdcb6f99f79"
+   },
+   {
+    "arm": "twin_tbar_gn_b3",
+    "legs": [
+     {
+      "arm": "twin_tbar_gn_b3",
+      "boot": "64bd4fa2-7b28-4cd1-b94f-d0ed51ebb5da",
+      "commit": "c54e5d98",
+      "source": "meta",
+      "evaluations": 4,
+      "hvp": 5,
+      "newton": 129,
+      "ksp": 887,
+      "wall_s": 107.4
+     }
+    ],
+    "commit": "c54e5d98",
+    "boot": "64bd4fa2-7b28-4cd1-b94f-d0ed51ebb5da",
+    "np": 1,
+    "case_files_sha256": {
+     "albany_input.yaml": "866860c32fabd96a5b6541557f2eb91aaf11fd601fd52fcbd316f34dc2edfddb",
+     "landice_grid.nc": "c865d883d09fcc4f710000d259c9f49e4ab99c7833ba6f423d96619545520522",
+     "melt_params.nc": "98f2fb4cb8ae34b0efa6ce83855becb831221536478f4701824fcb014823b2df",
+     "namelist.jaxmali": "fd827230bc3539f12dffe19c16e3809d1e3344ac7e0cc11315a1bb5f61cf2675",
+     "namelist.landice": "c24675f01474cf93aefa2071868edb9f60058eb4f83e6e533e8a87123922f796",
+     "streams.landice": "c38de8b2196fd0b81782bf45adea69c22b81ce1fa2ed7b0303a8cece3af87f8c",
+     "tf.nc": "f9c2e522d5008bd31673e3387a3cd7a7a4ac1624c0aa2424ad1993b849a8aeab",
+     "velocity_epochs.nc": "4d1e0a4b8f3db6f11af547675094c497ab8e84a96229016bdd692ab4d00b1d42"
+    },
+    "observations_line": "observations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0",
+    "epochs": [
+     1,
+     2
+    ],
+    "offsets": [
+     1,
+     2
+    ],
+    "normalisation": "time_mean",
+    "velocity_support": "dynamic",
+    "step_capacity": 8,
+    "stop_rule": {
+     "stall_window": null,
+     "stall_rel": null,
+     "iters": 3
+    },
+    "inner_solve": {
+     "cg_budget": "hybrid",
+     "cg_forcing": "0.5",
+     "cg_forcing_ref": "predicted_held",
+     "cg_model_eta": "0.5",
+     "cg_record": "False",
+     "cg_recycle": "0",
+     "cg_reorth": "none",
+     "cg_stop": "forcing",
+     "hybrid_length": "growth",
+     "linearization": "held",
+     "lowrank_oversample": "10",
+     "lowrank_rank": "0",
+     "lowrank_seed": "0",
+     "max_cg": "20",
+     "radius": "1.0",
+     "ratio_product": "accumulated",
+     "region_norm": "euclidean"
+    },
+    "outer_loop": {
+     "discontinuity": "none",
+     "forcing": "column",
+     "globalization": "trust_region",
+     "resolve_products": "recomputed"
+    },
+    "newton_misfit_form": "curvature",
+    "operator_configuration": {
+     "fo_adjoint_rtol": "1e-09",
+     "fo_backward_fusion": "fused",
+     "fo_capacity": "one_ring",
+     "fo_coarse_prolongator": "options",
+     "fo_derivative_elem_block": "32",
+     "fo_derivative_preconditioner": "own",
+     "fo_failed_solve_krylov": "gmres",
+     "fo_flow_rate_branches": "shared",
+     "fo_forward_preconditioner": "krylov",
+     "fo_heating_payload": "whole",
+     "fo_heating_u_dirichlet": "installed",
+     "fo_heating_u_payload": "whole",
+     "fo_heating_verdict": "identity",
+     "fo_hvp_spelling": "retained",
+     "fo_jacobian_retain": "directed",
+     "fo_jacobian_retention": "refill",
+     "fo_kernel_placement": "ambient",
+     "fo_linearization_held": "lean",
+     "fo_linearization_retention": "per_state",
+     "fo_linearization_scope": "current",
+     "fo_output_pushforward": "apply",
+     "fo_solution_retention": "hold_across_calls",
+     "fo_store_install": "skip_when_held",
+     "fo_tangent_spelling": "retained",
+     "fo_thermal_second_order": "superposed",
+     "node_kind": "primitive"
+    },
+    "store_bounds_mb": {
+     "u_store": 256,
+     "tangent_stash": 256,
+     "jac_store": 96,
+     "lin_store": 4096
+    },
+    "jacobian_retain": "directed",
+    "gn_forward": "shared",
+    "step_checkpoint": true,
+    "J": 9.291460813,
+    "cost_path": {
+     "J0": 37.05196134,
+     "final": 9.291460813
+    },
+    "iters": 3,
+    "accepted_steps": 3,
+    "evaluations": 4,
+    "hvp": 5,
+    "newton": 129,
+    "ksp": 887,
+    "negcurv": 0,
+    "second_order": 0,
+    "fallback": 0,
+    "wall_s": 107.4,
+    "memory": {
+     "peak_rss_sum_mb": 3443.5,
+     "store": {
+      "held": "lean",
+      "scope": "current",
+      "entries": 4,
+      "inserts": 16,
+      "evictions": 12,
+      "hits": 30,
+      "states_per_walk": 4
+     }
+    },
+    "meta_sha256": "b548521bfb8e36077c66ee1e2647c3a9997d1fbe479825c5e7a5d5a6b830446d"
+   }
+  ]
+ },
+ "resolution": {
+  "gauss-newton": {
+   "arms": [
+    "twin_tbar_gn_b1",
+    "twin_tbar_gn_b2",
+    "twin_tbar_gn_b3"
+   ],
+   "boots": 3,
+   "evaluations": 4,
+   "newton": 129,
+   "ksp": 887,
+   "wall_s_spread": [
+    107.4,
+    109.7
+   ],
+   "reference_arm": "twin_tbar_gn_b1",
+   "reference_wall_s": 108.5,
+   "statement": "The counts are exact and the wall is a draw: the bar's evaluations, Newton and KSP counts reproduce exactly on every boot while its wall spans the stated range. So a lever that does not move the path can only tie on a count axis, and a count-axis falsifier is unfalsifiable for it."
+  }
+ },
+ "metas": {
+  "twin_tbar_gn_b1": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase tbar/case\ncommand: examples/run_case.py tbar/case --out-dir tbar/tbar_gn --tag twin --prior case --node-kind primitive --invert gauss-newton --iters 3 --step-capacity 8\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: fc6d19f8-e7ef-4e4c-800a-55b4a2eae049\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T18:38:43Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=lean fo_linearization_retention=per_state fo_linearization_scope=current fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nobservations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0\nexperiment: twin_experiment.json key 9077461a1c92d585e3b228b57c58329aee6050fcd67f69e06d4b1dbb9f9aa2f3 config ac8dcf83562dbd576f2170861391d2f45331d464aed7d3e64652fb5685506437\nvelocity support: dynamic\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=predicted_held cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=none cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=0 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recomputed\ngn forward: shared\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=18516697 lin_head_bytes=21433896 lin_head_entries=4 lin_head_hits=30 lin_head_misses=12 lin_setup_bytes=4096 lin_store_bytes=79603212 lin_store_bytes_binding=3799684 lin_store_bytes_coarse=1961952 lin_store_bytes_fields=7552000 lin_store_bytes_jacobian=60664992 lin_store_bytes_krylov=0 lin_store_bytes_pc=10707720 lin_store_cover_inserts=0 lin_store_cover_rows=0 lin_store_entries=4 lin_store_evictions=12 lin_store_held=lean lin_store_hits=30 lin_store_inserts=16 lin_store_max_states=221 lin_store_misses=0 lin_store_nodes=17369 lin_store_scope=current\ninvert: method=gauss-newton J0=3.705196134e+01 J=9.291460813e+00 iters=3 cost=7 grad=4 hvp=5 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=16 newton=129 ksp=887 ksp_newton=536 ksp_linear=351 wall_s=108.5 seed=warm\nwall_s: 108.5\nsolves: 16\nnewton: 129\nksp: 887\nksp_newton: 536\nksp_linear: 351\npeak_rss_sum_mb: 3310.0\npeak_rss_ranks: 1\nobjective: 9.291460813e+00\nobjective0: 3.705196134e+01\nmethod: gauss-newton\nseed: warm\ndriver finished 2026-12-09T18:40:35Z\nDRIVER_DONE\n",
+  "twin_tbar_gn_b2": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase tbar/case\ncommand: examples/run_case.py tbar/case --out-dir tbar/tbar_gn --tag twin --prior case --node-kind primitive --invert gauss-newton --iters 3 --step-capacity 8\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: e64502bd-7bcf-4102-b373-41952a8310d2\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T18:44:30Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=lean fo_linearization_retention=per_state fo_linearization_scope=current fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nobservations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0\nexperiment: twin_experiment.json key 9e984c7482dfb890a7a4b6976250fff5cf552723ebec18eae69f0823dd824b4b config dc63660b332b1d833a7b1a99d335ce4f93f03095ff5bfb46ff60e5408d17d61f\nvelocity support: dynamic\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=predicted_held cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=none cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=0 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recomputed\ngn forward: shared\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=19208921 lin_head_bytes=21433896 lin_head_entries=4 lin_head_hits=30 lin_head_misses=12 lin_setup_bytes=696320 lin_store_bytes=79603212 lin_store_bytes_binding=3799684 lin_store_bytes_coarse=1961952 lin_store_bytes_fields=7552000 lin_store_bytes_jacobian=60664992 lin_store_bytes_krylov=0 lin_store_bytes_pc=32637704 lin_store_cover_inserts=0 lin_store_cover_rows=0 lin_store_entries=4 lin_store_evictions=12 lin_store_held=lean lin_store_hits=30 lin_store_inserts=16 lin_store_max_states=213 lin_store_misses=0 lin_store_nodes=17369 lin_store_scope=current\ninvert: method=gauss-newton J0=3.705196134e+01 J=9.291460813e+00 iters=3 cost=7 grad=4 hvp=5 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=16 newton=129 ksp=887 ksp_newton=536 ksp_linear=351 wall_s=109.7 seed=warm\nwall_s: 109.7\nsolves: 16\nnewton: 129\nksp: 887\nksp_newton: 536\nksp_linear: 351\npeak_rss_sum_mb: 3429.7\npeak_rss_ranks: 1\nobjective: 9.291460813e+00\nobjective0: 3.705196134e+01\nmethod: gauss-newton\nseed: warm\ndriver finished 2026-12-09T18:46:23Z\nDRIVER_DONE\n",
+  "twin_tbar_gn_b3": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase tbar/case\ncommand: examples/run_case.py tbar/case --out-dir tbar/tbar_gn --tag twin --prior case --node-kind primitive --invert gauss-newton --iters 3 --step-capacity 8\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: 64bd4fa2-7b28-4cd1-b94f-d0ed51ebb5da\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T19:07:57Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=lean fo_linearization_retention=per_state fo_linearization_scope=current fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nobservations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0\nexperiment: twin_experiment.json key 29b2913a8fc6584a2e268e23c1127c8611df176ef33a7fef4d76107bceb96b84 config 82093efb1f4ac5c112c3716a27ce0ae658e55c5e0f471a7897d31c0d26ab41e6\nvelocity support: dynamic\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=predicted_held cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=none cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=0 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recomputed\ngn forward: shared\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=18516697 lin_head_bytes=21433896 lin_head_entries=4 lin_head_hits=30 lin_head_misses=12 lin_setup_bytes=4096 lin_store_bytes=79603212 lin_store_bytes_binding=3799684 lin_store_bytes_coarse=1961952 lin_store_bytes_fields=7552000 lin_store_bytes_jacobian=60664992 lin_store_bytes_krylov=0 lin_store_bytes_pc=33358600 lin_store_cover_inserts=0 lin_store_cover_rows=0 lin_store_entries=4 lin_store_evictions=12 lin_store_held=lean lin_store_hits=30 lin_store_inserts=16 lin_store_max_states=221 lin_store_misses=0 lin_store_nodes=17369 lin_store_scope=current\ninvert: method=gauss-newton J0=3.705196134e+01 J=9.291460813e+00 iters=3 cost=7 grad=4 hvp=5 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=16 newton=129 ksp=887 ksp_newton=536 ksp_linear=351 wall_s=107.4 seed=warm\nwall_s: 107.4\nsolves: 16\nnewton: 129\nksp: 887\nksp_newton: 536\nksp_linear: 351\npeak_rss_sum_mb: 3443.5\npeak_rss_ranks: 1\nobjective: 9.291460813e+00\nobjective0: 3.705196134e+01\nmethod: gauss-newton\nseed: warm\ndriver finished 2026-12-09T19:09:48Z\nDRIVER_DONE\n",
+  "twin_tbar_gn_all_b1": "---- jaxmali driver meta ----\ncommit c54e5d98\ndirty: 0 paths\nbox 32 vCPU\ncase tbar/case\ncommand: examples/run_case.py tbar/case --out-dir tbar/tbar_gn_all --tag twin --prior case --node-kind primitive --invert gauss-newton --iters 3 --step-capacity 8 --linearization-held all --linearization-scope all\nlaunch: direct\nxla pool: 32 threads (32 vCPU box, mask 32)\nboot: fc6d19f8-e7ef-4e4c-800a-55b4a2eae049\ndissipation budget: 128 MB\nrun config: np=1 threads=<unset> backend=fo fo_shape=replicated thp=madvise glibc.malloc.hugetlb=<unset> MALLOC_TRIM_THRESHOLD_=<unset> MALLOC_MMAP_THRESHOLD_=<unset> phase_peaks=<unset>\ndriver started 2026-12-09T18:40:38Z\nseam node kind: primitive\noperator configuration: fo_adjoint_rtol=1e-09 fo_backward_fusion=fused fo_capacity=one_ring fo_coarse_prolongator=options fo_derivative_elem_block=32 fo_derivative_preconditioner=own fo_failed_solve_krylov=gmres fo_flow_rate_branches=shared fo_forward_preconditioner=krylov fo_heating_payload=whole fo_heating_u_dirichlet=installed fo_heating_u_payload=whole fo_heating_verdict=identity fo_hvp_spelling=retained fo_jacobian_retain=directed fo_jacobian_retention=refill fo_kernel_placement=ambient fo_linearization_held=all fo_linearization_retention=per_state fo_linearization_scope=all fo_output_pushforward=apply fo_solution_retention=hold_across_calls fo_store_install=skip_when_held fo_tangent_spelling=retained fo_thermal_second_order=superposed node_kind=primitive\nexperiment: twin_experiment.json key b03fb1eb1bd5b4783e60f15174cde71376ca0a303d4527afb1dcb55f4b94fd72 config 830020f3fb7ffbea061b9f0f36c2b6e81812d4e5ed1445208f3a0723213f45b3\nobservations: epochs=1,2 offsets=1,2 scored_area_pct=66.24,66.24 case_start_year=1 normalisation=time_mean sha256=0\nvelocity support: dynamic\ninner solve: cg_budget=hybrid cg_forcing=0.5 cg_forcing_ref=predicted_held cg_model_eta=0.5 cg_record=False cg_recycle=0 cg_reorth=none cg_stop=forcing hybrid_length=growth linearization=held lowrank_oversample=10 lowrank_rank=0 lowrank_seed=0 max_cg=20 radius=1.0 ratio_product=accumulated region_norm=euclidean\nnewton misfit form: curvature\nouter loop: discontinuity=none forcing=column globalization=trust_region resolve_products=recomputed\ngn forward: shared\nstore bounds: u_store=256 tangent_stash=256 jac_store=96 lin_store=4096\njacobian retain: directed\nstop rule: stop_cost=None stall_window=None stall_rel=None\nlin store: lin_entry_bytes=19208921 lin_head_bytes=85734624 lin_head_entries=16 lin_head_hits=30 lin_head_misses=12 lin_setup_bytes=696320 lin_store_bytes=318426396 lin_store_bytes_binding=15197776 lin_store_bytes_coarse=7847808 lin_store_bytes_fields=30208000 lin_store_bytes_jacobian=242659968 lin_store_bytes_krylov=0 lin_store_bytes_pc=209409228 lin_store_entries=16 lin_store_evictions=0 lin_store_held=all lin_store_hits=30 lin_store_inserts=16 lin_store_max_states=213 lin_store_misses=0 lin_store_scope=all\ninvert: method=gauss-newton J0=3.705196134e+01 J=9.291460813e+00 iters=3 cost=7 grad=4 hvp=5 negcurv=0 second_order=0 fallback=0 served=0 refused=0 solves=16 newton=129 ksp=887 ksp_newton=536 ksp_linear=351 wall_s=97.5 seed=warm\nwall_s: 97.5\nsolves: 16\nnewton: 129\nksp: 887\nksp_newton: 536\nksp_linear: 351\npeak_rss_sum_mb: 3282.7\npeak_rss_ranks: 1\nobjective: 9.291460813e+00\nobjective0: 3.705196134e+01\nmethod: gauss-newton\nseed: warm\ndriver finished 2026-12-09T18:42:19Z\nDRIVER_DONE\n"
+ }
+}

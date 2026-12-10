@@ -1,0 +1,770 @@
+import math
+import os
+from dataclasses import dataclass, field
+from typing import Any, Callable, NamedTuple
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jaxmali.conservation.mass import continuity_step
+from jaxmali.conservation.transport import advective_cfl_limiting_edge, advective_cfl_max_dt, ssp_combine
+from jaxmali.core.constants import SECONDS_PER_YEAR
+from jaxmali.core.state import ModelState
+from jaxmali.mesh.mesh import Mesh
+from jaxmali.solver.diagnostic import DEFAULT_NODE_KIND
+_CFL_BIG_NUMBER_S = 100000000000.0
+DEFAULT_STEP_CAPACITY = 8
+STEP_CHECKPOINT: bool = os.environ.get('JAXMALI_STEP_CHECKPOINT', '1') != '0'
+
+def _save_solver_callbacks(prim, *_, **__) -> bool:
+    return prim.name in ('pure_callback', 'custom_vjp_call', 'jaxmali_velocity_solve', 'jaxmali_thermal_solve')
+MAX_REVERSE_OVER_REVERSE_STEPS: int = 8
+
+def check_reverse_over_reverse(n_steps: int) -> None:
+    from jaxmali.solver.capabilities import Refusal, SolverRefusal
+    n = int(n_steps)
+    if n > MAX_REVERSE_OVER_REVERSE_STEPS:
+        raise SolverRefusal('reverse_over_reverse_on_a_trajectory', Refusal(cause=f'a {n}-step trajectory exceeds the budget of {MAX_REVERSE_OVER_REVERSE_STEPS} steps (model.MAX_REVERSE_OVER_REVERSE_STEPS); the outer grad must transpose the whole inner reverse pass of the scan and that trace/compile is silent and unbounded. Use jax.jvp(jax.grad(.)), which reads 384.2 s on the same case, or reduce the trip count', receipt=' STAGE E — hist_08 2-year at np=16, killed at 1227 s and again at 3613 s of silence (rc 137) with rank 0 at 13.06 GB and 199 GB free, both times AFTER jvp and jvp(grad) had succeeded'))
+
+def _checkpointed(body: Callable) -> Callable:
+    if not STEP_CHECKPOINT:
+        return body
+    return jax.checkpoint(body, policy=_save_solver_callbacks)
+DT_DERIVATIVES: tuple[str, ...] = ('held', 'through')
+DT_LIMITS: tuple[str, ...] = ('none', 'flotation_crossing')
+DT_CFL_RULES: tuple[str, ...] = ('abort', 'record')
+
+def _through(x: jax.Array, rounded: jax.Array) -> jax.Array:
+    return x + jax.lax.stop_gradient(rounded - x)
+
+def _floor_s(x: jax.Array, derivative: str='held') -> jax.Array:
+    if derivative == 'held':
+        return jnp.floor(x)
+    if derivative == 'through':
+        return _through(x, jnp.floor(x))
+    raise ValueError(f'dt_derivative must be one of {DT_DERIVATIVES}, got {derivative!r}')
+
+def _round_s(x: jax.Array, derivative: str='held') -> jax.Array:
+    if derivative == 'held':
+        return jnp.round(x)
+    if derivative == 'through':
+        return _through(x, jnp.round(x))
+    raise ValueError(f'dt_derivative must be one of {DT_DERIVATIVES}, got {derivative!r}')
+
+def _ssp_cfl_doubled(config: Any) -> bool:
+    return getattr(config, 'time_integration', 'forward_euler') == 'runge_kutta' and config.rk_order == 3 and (config.rk3_stages == 4)
+
+def _cfl_bound_s(mesh: Mesh, state: ModelState, config: Any=None) -> 'tuple[jax.Array, jax.Array]':
+    u = state.u_layer if state.u_layer is not None else state.u_edge
+    bound = jnp.minimum(advective_cfl_max_dt(mesh, u) * SECONDS_PER_YEAR, _CFL_BIG_NUMBER_S)
+    if config is not None and _ssp_cfl_doubled(config):
+        bound = bound * 2.0
+    return (bound, advective_cfl_limiting_edge(mesh, u))
+
+def _adaptive_dt_unaligned(mesh: Mesh, state: ModelState, config: Any, derivative: str='held', limit_s: 'jax.Array | None'=None) -> jax.Array:
+    u = state.u_layer if state.u_layer is not None else state.u_edge
+    acfl_s = jnp.minimum(advective_cfl_max_dt(mesh, u) * SECONDS_PER_YEAR, _CFL_BIG_NUMBER_S)
+    if _ssp_cfl_doubled(config):
+        acfl_s = acfl_s * 2.0
+    proposed = jnp.minimum(acfl_s * config.adaptive_cfl_fraction, config.adaptive_max_dt)
+    if state.face_melt_cfl_s is not None and getattr(config, 'front_mass_bal_grounded', 'none') != 'none' and config.adaptive_include_face_melting:
+        proposed = jnp.minimum(proposed, config.adaptive_face_melting_cfl_fraction * state.face_melt_cfl_s)
+    if limit_s is not None:
+        proposed = jnp.minimum(proposed, limit_s)
+    return _floor_s(proposed, derivative)
+
+def _force_grid_s(config: Any) -> 'np.ndarray | None':
+    g = getattr(config, 'adaptive_force_boundaries_s', None)
+    return None if g is None else np.asarray(g, dtype=np.float64)
+
+def _to_next_force_s(config: Any, t_s: Any) -> Any:
+    g = _force_grid_s(config)
+    if g is None:
+        interval_s = config.adaptive_force_interval * SECONDS_PER_YEAR
+        return (jnp.floor(t_s / interval_s) + 1.0) * interval_s - t_s
+    gj = jnp.asarray(g)
+    k = jnp.minimum(jnp.searchsorted(gj, t_s, side='right'), gj.shape[0] - 1)
+    return gj[k] - t_s
+
+def _force_interval_max_s(config: Any) -> float:
+    g = _force_grid_s(config)
+    if g is None:
+        return config.adaptive_force_interval * SECONDS_PER_YEAR
+    return float(np.max(np.diff(np.concatenate([[0.0], g]))))
+
+def force_targets_s(config: Any, t0_s: float, n_intervals: int) -> np.ndarray:
+    g = _force_grid_s(config)
+    if g is None:
+        interval_s = float(config.adaptive_force_interval) * SECONDS_PER_YEAR
+        k0 = float(np.floor(t0_s / interval_s)) + 1.0
+        return (k0 + np.arange(n_intervals, dtype=np.float64)) * interval_s
+    k = int(np.searchsorted(g, t0_s, side='right'))
+    if k + n_intervals > g.size:
+        raise ValueError(f"{n_intervals} force intervals after t = {t0_s:.0f} s run past the case's calendar grid ({g.size} instants, the last at {g[-1]:.0f} s)")
+    return g[k:k + n_intervals]
+
+def adaptive_dt(mesh: Mesh, state: ModelState, config: Any, t_seconds: jax.Array, derivative: str='held', limit_s: 'jax.Array | None'=None) -> jax.Array:
+    to_next = _to_next_force_s(config, t_seconds)
+    unaligned = _adaptive_dt_unaligned(mesh, state, config, derivative, limit_s)
+    return _round_s(jnp.minimum(unaligned, to_next), derivative)
+
+def _adaptive_head(mesh: Mesh, config: Any, state: ModelState, controls: Any, processes: 'tuple[Process, ...]', t_seconds: Any, after_solve: 'Callable[[ModelState], ModelState] | None'=None, dt_fixed_s: Any=None, dt_derivative: str='held', dt_limit: str='none') -> 'tuple[jax.Array, jax.Array, ModelState, tuple[Process, ...], tuple[jax.Array, jax.Array]]':
+    t_yr = t_seconds / SECONDS_PER_YEAR
+    if processes and getattr(processes[0], 'refreshes_velocity', False):
+        state = processes[0](mesh, config, state, controls, 0.0, t_yr)
+        if after_solve is not None:
+            state = after_solve(state)
+        rest = tuple(processes[1:])
+    else:
+        rest = tuple(processes)
+    t_s = jnp.asarray(t_seconds)
+    record = _cfl_bound_s(mesh, state, config)
+    if dt_fixed_s is not None:
+        to_next = _to_next_force_s(config, t_s)
+        return (jnp.round(jnp.minimum(dt_fixed_s, to_next)), dt_fixed_s, state, rest, record)
+    limit_s = None
+    if dt_limit != 'none':
+        asked = [p.step_limit_s(mesh, config, state, controls, t_yr, dt_limit) for p in rest if hasattr(p, 'step_limit_s')]
+        if not asked:
+            raise NotImplementedError(f"dt_limit={dt_limit!r}: no process in the composed tuple declares `step_limit_s` — the limit is the continuity process's, and a tuple without it has nothing that crosses flotation")
+        limit_s = asked[0]
+        for other in asked[1:]:
+            limit_s = jnp.minimum(limit_s, other)
+    proposed_s = _adaptive_dt_unaligned(mesh, state, config, dt_derivative, limit_s)
+    dt_s = adaptive_dt(mesh, state, config, t_s, dt_derivative, limit_s)
+    return (dt_s, proposed_s, state, rest, record)
+_RATE_BASED_AT_INIT = ('eigencalving', 'specified_calving_velocity', 'specified_retreat_velocity', 'von_Mises_stress', 'ismip6_retreat')
+
+def _calves_at_init(config: Any) -> bool:
+    rule = getattr(config, 'init_calving_rule', 'every_law')
+    if rule == 'every_law':
+        return True
+    if rule != 'rate_based':
+        raise ValueError(f"init_calving_rule must be 'every_law' or 'rate_based', got {rule!r}")
+    law = getattr(config, 'calving', 'none')
+    return law in _RATE_BASED_AT_INIT or (law == 'damagecalving' and getattr(config, 'damage_calving_method', 'none') == 'calving_rate')
+
+def _cold_start_split(processes: 'tuple[Process, ...]', t0: float, config: Any=None) -> 'tuple[tuple[Process, ...], tuple[Process, ...]]':
+    if t0 != 0.0:
+        return ((), ())
+    if config is not None and (not _calves_at_init(config)):
+        return ((), ())
+    flagged = tuple((p for p in processes if getattr(p, 'applies_at_init', False)))
+    if not flagged:
+        return ((), ())
+    leads = bool(processes) and bool(getattr(processes[0], 'refreshes_velocity', False))
+    return ((), flagged) if leads else (flagged, ())
+
+def _apply_at_init(mesh: Mesh, config: Any, state: ModelState, controls: Any, flagged: 'tuple[Process, ...]', t0: float) -> ModelState:
+    for process in flagged:
+        state = process(mesh, config, state, controls, 0.0, t0)
+    return state
+
+def _after_first_solve(mesh: Mesh, config: Any, state: ModelState, controls: Any, flagged: 'tuple[Process, ...]', t0: float, is_first: Any) -> ModelState:
+    if not flagged:
+        return state
+    return jax.lax.cond(is_first, lambda s: _apply_at_init(mesh, config, s, controls, flagged, t0), lambda s: s, state)
+
+def _preflight_cfl(mesh: Mesh, state0: ModelState, dt: float) -> None:
+    u = state0.u_edge
+    if u is None or isinstance(u, jax.core.Tracer):
+        return
+    try:
+        bound = float(advective_cfl_max_dt(mesh, u))
+    except jax.errors.ConcretizationTypeError:
+        return
+    if dt > bound:
+        raise ValueError(f'dt = {dt} exceeds the advective CFL bound {bound:.6g} on the initial state (units follow u_edge; m/yr velocities give years) — MALI aborts on this violation (fe_rk.F:988-994). Reduce dt or step adaptively (M7f).')
+
+class RunResult(NamedTuple):
+    state: ModelState
+    volume: jax.Array
+
+def run(mesh: Mesh, velocity_fn: Callable[[Mesh, ModelState], jax.Array], state0: ModelState, smb: jax.Array, dt: float, n_steps: int) -> RunResult:
+    _preflight_cfl(mesh, state0, dt)
+
+    def step(state: ModelState, _):
+        u = velocity_fn(mesh, state)
+        h_new = continuity_step(mesh, state.H, u, smb, dt)
+        new_state = state.with_(H=h_new, u_edge=u)
+        return (new_state, jnp.sum(h_new * mesh.area_cell))
+    final_state, volume = jax.lax.scan(step, state0, None, length=n_steps)
+    return RunResult(state=final_state, volume=volume)
+Process = Callable[[Mesh, Any, ModelState, Any, float, jax.Array], ModelState]
+
+class Trajectory(NamedTuple):
+    state: ModelState
+    observed: Any
+    dts: Any = None
+    t_ends: Any = None
+    steps_per_interval: Any = ()
+    live: Any = None
+    interval_observed: Any = None
+    cfl_bound: Any = None
+    cfl_edge: Any = None
+    stopped: Any = None
+
+def stops_at_violation(dt_fixed: Any, dt_cfl: str) -> bool:
+    return dt_fixed is not None and dt_cfl == 'abort'
+
+def unclosed_intervals(spans_s: Any, interval_s: Any, stopped: Any=None) -> np.ndarray:
+    want = np.asarray(interval_s, dtype=np.float64)
+    short = np.abs(np.asarray(spans_s, dtype=np.float64) - want) > 0.001
+    if stopped is not None:
+        short &= ~np.asarray(stopped).astype(bool)
+    return np.flatnonzero(short)
+
+def _preflight_adaptive(mesh: Mesh, state0: ModelState, config: Any, capacity: int, t0_s: float) -> None:
+    u = state0.u_edge
+    if u is None or isinstance(u, jax.core.Tracer):
+        return
+    try:
+        dt0 = float(_adaptive_dt_unaligned(mesh, state0, config))
+        moving = bool(jnp.max(jnp.abs(u)) > 0.0)
+    except jax.errors.ConcretizationTypeError:
+        return
+    if not moving:
+        return
+    interval_s = _force_interval_max_s(config)
+    import math
+    needed = math.ceil(interval_s / dt0)
+    if needed > capacity:
+        raise ValueError(f'the compiled step capacity is {capacity} but the CFL step at state0 ({dt0:.0f} s) needs {needed} steps to close a {interval_s:.0f} s force interval — raise it to at least {needed} (model.DEFAULT_STEP_CAPACITY). A dead slot costs no velocity solve, so the capacity is an upper bound to be set generously, not a count to be predicted')
+
+def _preflight_fixed(dt_fixed: Any, config: Any, capacity: int) -> None:
+    if isinstance(dt_fixed, jax.core.Tracer):
+        return
+    import math
+    pair = np.asarray(dt_fixed, dtype=np.float64).reshape(-1)
+    if pair.size not in (1, 2):
+        raise ValueError(f'dt_fixed is a held step or an (opening, held) pair, got {pair.size} values')
+    dt = float(pair[-1])
+    interval_s = _force_interval_max_s(config)
+    min_dt = float(getattr(config, 'adaptive_min_dt', 0.0) or 0.0)
+    for v in pair:
+        if not (math.isfinite(float(v)) and float(v) >= max(min_dt, 1.0)):
+            raise ValueError(f'dt_fixed must be finite and >= {max(min_dt, 1.0):.0f} s, got {float(v)!r}')
+    needed = math.ceil(interval_s / dt - 1e-09)
+    if pair.size == 2:
+        opening = min(float(pair[0]), dt)
+        needed = max(needed, 1 + math.ceil((interval_s - opening) / dt - 1e-09))
+    if needed > capacity:
+        raise ValueError(f'the compiled step capacity is {capacity} but dt_fixed = {dt:.0f} s needs {needed} steps to close a {interval_s:.0f} s force interval')
+
+def _held_step_s(dt_fixed: Any, t_s: Any, t0_s: float) -> Any:
+    if jnp.ndim(dt_fixed) == 0:
+        return dt_fixed
+    return jnp.where(t_s == t0_s, jnp.minimum(dt_fixed[0], dt_fixed[1]), dt_fixed[1])
+CFL_VIOLATION = 'Advective CFL violation'
+
+def fixed_step_s(config: Any, n: int) -> float:
+    if _force_grid_s(config) is not None:
+        raise NotImplementedError('fixed_step_s: a calendar force grid has intervals of different lengths, so n steps per interval names no single step')
+    return float(math.ceil(float(config.adaptive_force_interval) * SECONDS_PER_YEAR / int(n)))
+
+def cfl_violations(dts_s: Any, cfl_bound_s: Any, live: Any=None) -> np.ndarray:
+    d = np.asarray(dts_s, dtype=np.float64).reshape(-1)
+    b = np.asarray(cfl_bound_s, dtype=np.float64).reshape(-1)
+    m = np.ones(d.shape, bool) if live is None else np.asarray(live).astype(bool).reshape(-1)
+    return np.flatnonzero(m & (d > b))
+
+def _postflight_cfl_abort(dts_s: Any, cfl_bound_s: Any, live: Any, where: str) -> None:
+    if isinstance(dts_s, jax.core.Tracer) or isinstance(cfl_bound_s, jax.core.Tracer):
+        return
+    bad = cfl_violations(dts_s, cfl_bound_s, live)
+    if bad.size:
+        d = np.asarray(dts_s, dtype=np.float64).reshape(-1)
+        b = np.asarray(cfl_bound_s, dtype=np.float64).reshape(-1)
+        k = int(bad[0])
+        raise ValueError(f"{CFL_VIOLATION}: the {where} step {k} ({d[k]:.0f} s) exceeds the step's own advective bound ({b[k]:.0f} s, ratio {d[k] / b[k]:.3f}) on {bad.size} step(s) — MALI's fixed-dt hard error (mpas_li_time_integration_fe_rk.F:988-994). Step shorter, or step adaptively")
+
+def _cfl_gate(pieces: Any, abort_args: tuple, record_args: tuple, *, abort: bool, record: 'Callable[..., None] | None', where: str) -> Any:
+
+    def check(d, lv, c, d_yr, lv_f, c_yr):
+        if record is not None:
+            record(np.asarray(d_yr), np.asarray(lv_f).astype(bool), np.asarray(c_yr))
+        if abort:
+            _postflight_cfl_abort(np.asarray(d), np.asarray(c), np.asarray(lv), where)
+        return np.float64(0.0)
+    rec = [jax.lax.stop_gradient(jnp.asarray(a)) for a in (*abort_args, *record_args)]
+    chk = jax.pure_callback(check, jax.ShapeDtypeStruct((), jnp.float64), *rec)
+    one = 1.0 + jax.lax.stop_gradient(chk)
+    return jax.tree.map(lambda a: a * one if jnp.issubdtype(jnp.asarray(a).dtype, jnp.floating) else a, pieces)
+
+def _cfl_rule(dt_cfl: 'str | None', config: Any, *, fixed: bool) -> str:
+    rule = ('abort' if fixed else 'record') if dt_cfl is None else dt_cfl
+    if rule not in DT_CFL_RULES:
+        raise ValueError(f'dt_cfl must be one of {DT_CFL_RULES}, got {rule!r}')
+    if fixed and rule == 'record' and (getattr(config, 'negative_layer_rule', None) != 'mali_loop'):
+        raise ValueError("dt_cfl='record' steps past MALI's fixed-dt CFL refusal, where a layer can reach zero or below: the case must declare `negative_layer_rule = mali_loop` in its namelist.jaxmali (and as a departure in derivation.jaxmali) — ")
+    return rule
+
+def _postflight_adaptive(dts_s: jax.Array, proposed_s: jax.Array, live: jax.Array, config: Any, capacity: int, cfl_bound_s: 'jax.Array | None'=None, fixed: bool=False, stopped: 'jax.Array | None'=None, spans_s: 'np.ndarray | None'=None) -> None:
+    if isinstance(dts_s, jax.core.Tracer):
+        return
+    if fixed and cfl_bound_s is not None:
+        _postflight_cfl_abort(dts_s, cfl_bound_s, live, 'fixed')
+    d = np.asarray(dts_s)
+    p = np.asarray(proposed_s)
+    m = np.asarray(live).astype(bool)
+    interval_s = config.adaptive_force_interval * SECONDS_PER_YEAR if spans_s is None else spans_s
+    if m.any() and (p[m] < config.adaptive_min_dt).any():
+        raise ValueError(f"proposed dt fell below config_min_adaptive_timestep ({p[m].min():.0f} < {config.adaptive_min_dt:.0f} s) — MALI's hard error (fe_rk.F:1440-1443)")
+    if (d[m] <= 0.0).any():
+        raise ValueError('a LIVE step collapsed to zero — the liveness test missed a close')
+    sums = (d * m).sum(axis=1)
+    bad = unclosed_intervals(sums, interval_s, stopped)
+    if bad.size:
+        k = int(bad[0])
+        used = int(m[k].sum())
+        span_k = float(np.broadcast_to(np.asarray(interval_s, dtype=np.float64), sums.shape)[k])
+        raise ValueError(f'forcing interval {k} did not close: {used}/{capacity} slots used, {sums[k]:.0f} s of {span_k:.0f} s. The compiled step capacity is too small — the CFL step fell below interval/{capacity} = {span_k / capacity:.0f} s. Raise it (model.DEFAULT_STEP_CAPACITY); a dead slot costs no velocity solve')
+
+def _preflight_prescribed(dts_yr: np.ndarray, config: Any, t0: float) -> None:
+    d = np.asarray(dts_yr, dtype=np.float64)
+    if d.ndim != 1 or d.size == 0:
+        raise ValueError(f'dts must be a non-empty 1-D schedule, got shape {d.shape}')
+    if not np.isfinite(d).all() or (d <= 0.0).any():
+        raise ValueError(f'prescribed dts must all be finite and > 0 (min {d.min():.6g} yr)')
+    min_dt = getattr(config, 'adaptive_min_dt', None)
+    if min_dt:
+        below = d * SECONDS_PER_YEAR < float(min_dt)
+        if below.any():
+            raise ValueError(f"prescribed dt below config_min_adaptive_timestep ({d[below].min() * SECONDS_PER_YEAR:.0f} < {float(min_dt):.0f} s) — MALI's own hard error (fe_rk.F:1440-1443)")
+    interval = getattr(config, 'adaptive_force_interval', None)
+    grid = _force_grid_s(config)
+    if not interval and grid is None:
+        return
+    t0_s = round(float(t0) * SECONDS_PER_YEAR)
+    edges = np.cumsum(np.rint(d * SECONDS_PER_YEAR)) + t0_s
+    if grid is not None:
+        want = grid[(grid > t0_s + 1e-09) & (grid <= edges[-1] + 1e-09)]
+    else:
+        interval_s = float(interval) * SECONDS_PER_YEAR
+        k0 = int(np.floor(t0_s / interval_s + 1e-09)) + 1
+        k1 = int(np.floor(edges[-1] / interval_s + 1e-09))
+        want = interval_s * np.arange(k0, k1 + 1)
+    missed = [float(w) for w in want if np.min(np.abs(edges - w)) > 0.001]
+    if missed:
+        raise ValueError(f'prescribed schedule does not CLOSE {len(missed)} forcing interval(s) (first at t = {missed[0] / SECONDS_PER_YEAR:.6f} yr; nearest step edge {edges[np.argmin(np.abs(edges - missed[0]))] / SECONDS_PER_YEAR:.6f} yr) — the annual records would not be comparable')
+
+def _forcing_read(streams: 'tuple[Any, ...]') -> 'Process':
+
+    def process(mesh, config, state, controls, dt, t):
+        t_a = jnp.rint(t * SECONDS_PER_YEAR)
+        t_b = jnp.rint((t + dt) * SECONDS_PER_YEAR)
+        rang = jnp.stack([s.crossed(t_a, t_b) for s in streams])
+        clock = jnp.where(rang, t_b, state.forcing_clock)
+        return state.with_(forcing_clock=jax.lax.stop_gradient(clock))
+    return process
+
+def compose(*, solver: 'Process | None'=None, conservation: 'tuple[Process, ...]'=(), forcings: 'tuple[Process, ...]'=(), parameterizations: 'tuple[Process, ...]'=(), reads: 'tuple[Any, ...]'=()) -> 'tuple[Process, ...]':
+    from jaxmali.parameterizations.front import li_calve_ice_sequence
+    keyed = []
+    for proc in conservation:
+        pos = getattr(proc, 'conservation_position', None)
+        if pos is None:
+            raise ValueError(f"{getattr(proc, '__qualname__', proc)} declares no conservation_position — conservation members state their place in MALI's step (energy before mass), never rely on tuple order")
+        keyed.append((pos, proc))
+    if len({k for k, _ in keyed}) != len(keyed):
+        raise ValueError('duplicate conservation positions')
+    ordered_conservation = tuple((p for _, p in sorted(keyed, key=lambda t: t[0])))
+    family = tuple((p for p in parameterizations if getattr(p, 'li_calve_ice_position', None) is not None))
+    rest = tuple((p for p in parameterizations if getattr(p, 'li_calve_ice_position', None) is None))
+    ordered_params = li_calve_ice_sequence(*family) + rest if family else rest
+    if solver is not None and (not getattr(solver, 'refreshes_velocity', False)):
+        raise ValueError(f"{getattr(solver, '__qualname__', solver)} does not declare refreshes_velocity — a solver process states that it diagnoses the velocity at the step's state and reads neither dt nor t, because the adaptive loop RUNS IT BEFORE SETTING dt (MALI reads the CFL from the velocity solved at this geometry, fe_rk.F:258 / :639). Build it with solver/base.velocity_process or one of the coupled thermal factories, which declare it")
+    head: tuple = () if solver is None else (solver,)
+    tail: tuple = (_forcing_read(tuple(reads)),) if reads else ()
+    return head + tuple(forcings) + ordered_conservation + ordered_params + tail
+SSP_RK_TABLES = {(2, 2): ((1.0, 1.0), (1.0, 0.5)), (3, 3): ((1.0, 1.0, 1.0), (1.0, 3.0 / 4.0, 1.0 / 3.0)), (3, 4): ((0.5, 0.5, 0.5, 0.5), (1.0, 0.0, 2.0 / 3.0, 0.0))}
+
+def ssp_rk_process(*, thermal: 'Process', mass: 'Process', solver: 'Process', layer_fractions: Any, order: int, stages: int, remove_icebergs: 'Process | None'=None, face_melt: 'Process | None'=None, dynamic_fn: 'Callable[[Any], Any] | None'=None) -> 'Process':
+    sub, ssp = SSP_RK_TABLES[order, stages]
+    if getattr(solver, 'stage_masks', None) not in ('held', 'none'):
+        raise NotImplementedError(f"{getattr(solver, '__qualname__', solver)} does not declare `stage_masks`: an SSP-RK stage's solve holds the step start's masks (fe_rk.F:557-560), and a solver that would take its masks from the stage's thickness is not MALI's stage solve")
+
+    def process(mesh, config, state, controls, dt, t):
+        h0 = state.H
+        if face_melt is not None:
+            state = face_melt(mesh, config, state, controls, dt, t)
+        h_mask = state.H
+        col = thermal.column(mesh, config, state, controls, dt, t)
+        t_prev = col[0]['temperature']
+        state = thermal.finish(mesh, config, state, controls, dt, t, col, t_prev)
+        t_src = thermal.surface_sources(mesh, config, state, controls, t, col[0], dt)
+        m_src = mass.sources(mesh, config, state, controls, t, dt)
+        s = state.with_(mask_thickness=h_mask)
+        if dynamic_fn is not None:
+            from jaxmali.mesh.operators import edge_cells_values
+            dyn_e = jnp.any(edge_cells_values(mesh, dynamic_fn(s.with_(H=h_mask))), axis=1)
+            s = s.with_(u_edge=jnp.where(dyn_e, s.u_edge, 0.0), u_layer=None if s.u_layer is None else jnp.where(dyn_e[None, :], s.u_layer, 0.0))
+        for k in range(len(sub)):
+            dt_k = dt * sub[k]
+            t_out = thermal.layered_stage(mesh, config, s, controls, dt_k, t, s.T, col, step_sources=t_src)
+            h_out = mass.stage(mesh, config, s, controls, dt_k, t, m_src).H
+            if 0 < k < 3:
+                h_out, t_out = ssp_combine(ssp[k], h0, h_out, layer_fractions, t_prev, t_out)
+            s = s.with_(H=h_out, T=t_out)
+            if k < len(sub) - 1:
+                if remove_icebergs is not None:
+                    s = remove_icebergs(mesh, config, s, controls, dt_k, t)
+                s = solver(mesh, config, s, controls, dt, t)
+        return s.with_(mask_thickness=None)
+    process.applies_at_init = False
+    process.refreshes_velocity = False
+    process.conservation_position = 0
+    if face_melt is not None:
+        process.initial_face_melt_cfl_s = face_melt.initial_face_melt_cfl_s
+    return process
+
+def compose_from_config(mesh: Mesh, config: Any, *, solver: 'Process | None', bed_topography: Any, smb_fn: 'Callable[[jax.Array], jax.Array] | None'=None, bmb_data: 'dict[str, Any] | None'=None, calving_mask: Any=None, initial_thickness: Any=None, thermal: 'dict[str, Any] | None'=None, mask_adjacency: Any=None, bmb_file: 'Callable[[jax.Array], jax.Array] | None'=None, forcing_streams: 'tuple[Any, ...]'=(), held_cells: Any=None, front_geometry: Any=None, runoff: Any=None, tf_2d: Any=None, crevasse_grid: Any=None) -> 'tuple[Process, ...]':
+    from jaxmali.conservation.energy import temperature_process_from_config
+    from jaxmali.conservation.mass import continuity_process_from_config
+    from jaxmali.parameterizations.front import _dynamic_bit, face_melt_process_from_config, front_processes_from_config
+    from jaxmali.parameterizations.melt import bmb_fn_from_config
+    bmb_fn = bmb_fn_from_config(mesh, config, bed_topography=bed_topography, bmb_data=bmb_data, bmb_file=bmb_file, mask_adjacency=mask_adjacency)
+    thermal_proc = temperature_process_from_config(mesh, config, thermal=thermal, smb_fn=smb_fn, shelf_bmb_fn=bmb_fn, bed_topography=bed_topography)
+    if thermal_proc is not None and config.thermal_calculate_bmb:
+        from jaxmali.conservation.mass import DrainedBasalMassBalance
+        _shelf_fn = bmb_fn
+
+        def bmb_fn(t, state, _shelf=_shelf_fn):
+            grounded, undrained = (state.thermal_bmb, state.thermal_bmb_undrained)
+            if grounded is None or undrained is None:
+                raise ValueError('config_thermal_calculate_bmb = .true. but state.thermal_bmb or state.thermal_bmb_undrained is None — initialize both on state0 (the thermal process fills them per step, and a None here would silently drop the grounded melt)')
+            if _shelf is None:
+                return DrainedBasalMassBalance(drained=grounded, undrained=undrained)
+            shelf = _shelf(t, state)
+            return DrainedBasalMassBalance(drained=shelf + grounded, undrained=shelf + undrained)
+    _lay_frac = _lay_vel = _lay_fct = None
+    if thermal_proc is not None and thermal is not None:
+        _lay_frac = thermal.get('layer_fractions')
+        _lay_vel = thermal.get('layer_velocity_fn')
+        _lay_fct = thermal.get('fct')
+    conservation: list = [continuity_process_from_config(config, bed_topography=bed_topography, smb_fn=smb_fn, bmb_fn=bmb_fn, layer_fractions=_lay_frac, layer_velocity_fn=_lay_vel, held_cells=held_cells, fct=_lay_fct)]
+    if thermal_proc is not None:
+        conservation.append(thermal_proc)
+    face_melt = face_melt_process_from_config(config, bed_topography=bed_topography, mask_adjacency=mask_adjacency, front_geometry=front_geometry, bmb_data=bmb_data, runoff=runoff, tf_2d=tf_2d)
+    if face_melt is not None and config.time_integration != 'runge_kutta':
+        conservation.append(face_melt)
+    front = front_processes_from_config(config, bed_topography=bed_topography, calving_mask=calving_mask, initial_thickness=initial_thickness, mask_adjacency=mask_adjacency, front_geometry=front_geometry, crevasse_grid=crevasse_grid)
+    if config.time_integration == 'runge_kutta':
+        refused = [(thermal_proc is None or _lay_frac is None, "a thermal step with its layers (the combination is on MALI's layers, which the composition carries with the thermal)"), (bool(config.restore_calving_front), 'config_restore_calving_front (MALI restores between the stages and weights the restored thickness, fe_rk.F:541-549)'), (held_cells is not None, 'the declared Dirichlet thickness rule'), (solver is None, 'a velocity solver (the stages solve between them)')]
+        for bad, what in refused:
+            if bad:
+                raise NotImplementedError(f"config_time_integration = 'runge_kutta' with {what} is not built")
+        order = int(config.rk_order)
+        stages = 2 if order == 2 else int(config.rk3_stages)
+        bergs = tuple((p for p in front if getattr(p, 'li_calve_ice_position', None) == 2))
+        conservation = [ssp_rk_process(thermal=thermal_proc, mass=conservation[0], solver=solver, layer_fractions=_lay_frac, order=order, stages=stages, remove_icebergs=bergs[0] if bergs else None, face_melt=face_melt, dynamic_fn=lambda s, _bed=bed_topography, _adj=mask_adjacency: _dynamic_bit(s.H, _bed, config, _adj))]
+    return compose(solver=solver, conservation=tuple(conservation), parameterizations=front, reads=forcing_streams)
+
+def forward(mesh: Mesh, config, state0: ModelState, controls, processes: tuple[Process, ...], *, dt: float | None=None, n_steps: int | None=None, t0: float=0.0, observe: Callable[[Mesh, ModelState], Any] | None=None, n_intervals: int | None=None, steps_per_interval: int | None=None, dts: Any=None, observe_interval: Callable[[Mesh, ModelState], Any] | None=None, monitor: Callable[..., None] | None=None, dt_fixed: Any=None, dt_derivative: str='held', dt_limit: str='none', dt_cfl: 'str | None'=None, cfl_record: 'Callable[..., None] | None'=None) -> Trajectory:
+    if observe is None:
+        observe = lambda m, s: jnp.sum(s.H * m.area_cell)
+    if dt_derivative not in DT_DERIVATIVES:
+        raise ValueError(f'dt_derivative must be one of {DT_DERIVATIVES}, got {dt_derivative!r}')
+    if dt_limit not in DT_LIMITS:
+        raise ValueError(f'dt_limit must be one of {DT_LIMITS}, got {dt_limit!r}')
+    adaptive_only = (dt_derivative != 'held', dt_limit != 'none')
+    if any(adaptive_only) and (dts is not None or dt_fixed is not None or (not bool(getattr(config, 'adaptive_timestep', False))) or (n_intervals == 0)):
+        raise ValueError(f"dt_derivative={dt_derivative!r} / dt_limit={dt_limit!r} are the ADAPTIVE scan's: they need config.adaptive_timestep, n_intervals > 0, no prescribed dts and no dt_fixed (a held step has no CFL dependence to carry or to limit)")
+    if (dt_cfl is not None or cfl_record is not None) and dt_fixed is None and (dts is None):
+        raise ValueError("dt_cfl / cfl_record are a HELD step's (dt_fixed or a prescribed dts): MALI's adaptive step is a fraction of the bound by construction")
+    _cfl = _cfl_rule(dt_cfl, config, fixed=dts is None) if dt_fixed is not None or dts is not None else None
+    if dt_fixed is not None and (dts is not None or not bool(getattr(config, 'adaptive_timestep', False)) or n_intervals == 0):
+        raise ValueError("dt_fixed replaces the ADAPTIVE scan's step: it needs config.adaptive_timestep, n_intervals > 0 and no prescribed dts")
+    if dts is not None:
+        if any((a is not None for a in (dt, n_steps, n_intervals, steps_per_interval, observe_interval, monitor))):
+            raise ValueError('dts (prescribed schedule) is exclusive with dt/n_steps, n_intervals/steps_per_interval and the adaptive record hooks (observe_interval/monitor) — a run has one step sequence')
+        return _forward_prescribed(mesh, config, state0, controls, processes, dts=dts, t0=t0, observe=observe, **{} if _cfl == 'record' else {'dt_cfl': _cfl}, **{} if cfl_record is None else {'cfl_record': cfl_record})
+    adaptive = bool(getattr(config, 'adaptive_timestep', False))
+    if adaptive:
+        if dt is not None or n_steps is not None:
+            raise ValueError('config.adaptive_timestep is on: pass n_intervals/steps_per_interval, not dt')
+        if n_intervals is None or steps_per_interval is None:
+            raise ValueError('config.adaptive_timestep is on: n_intervals and steps_per_interval (the compiled per-interval step CAPACITY, an upper bound — see model.DEFAULT_STEP_CAPACITY) are required')
+        if n_intervals == 0:
+            return _forward_startup(mesh, config, state0, controls, processes, t0=t0, observe=observe)
+        return _forward_adaptive(mesh, config, state0, controls, processes, n_intervals=n_intervals, steps_per_interval=steps_per_interval, t0=t0, observe=observe, observe_interval=observe_interval, monitor=monitor, **{} if dt_fixed is None else {'dt_fixed': dt_fixed}, **{} if dt_derivative == 'held' else {'dt_derivative': dt_derivative}, **{} if dt_limit == 'none' else {'dt_limit': dt_limit}, **{} if _cfl in (None, 'abort') else {'dt_cfl': _cfl}, **{} if cfl_record is None else {'cfl_record': cfl_record})
+    if dt is None or n_steps is None:
+        raise ValueError('fixed-dt mode: dt and n_steps are required')
+    if any((a is not None for a in (n_intervals, steps_per_interval, observe_interval, monitor))):
+        raise ValueError('n_intervals/steps_per_interval and the record hooks (observe_interval/monitor) require config.adaptive_timestep')
+    _preflight_cfl(mesh, state0, dt)
+    at_init, after_solve = _cold_start_split(processes, t0, config)
+    state0 = _apply_at_init(mesh, config, state0, controls, at_init, t0)
+
+    def step(state, t):
+        for k, process in enumerate(processes):
+            state = process(mesh, config, state, controls, dt, t)
+            if k == 0:
+                state = _after_first_solve(mesh, config, state, controls, after_solve, t0, t == t0)
+        return (state, observe(mesh, state))
+    times = t0 + dt * jnp.arange(n_steps)
+    final_state, observed = jax.lax.scan(_checkpointed(step), state0, times)
+    return Trajectory(state=final_state, observed=observed)
+
+def _forward_prescribed(mesh: Mesh, config, state0: ModelState, controls, processes: tuple[Process, ...], *, dts: Any, t0: float, observe: Callable[[Mesh, ModelState], Any], dt_cfl: str='record', cfl_record: 'Callable[..., None] | None'=None) -> Trajectory:
+    d_yr = np.asarray(dts, dtype=np.float64).reshape(-1)
+    _preflight_prescribed(d_yr, config, t0)
+    at_init, after_solve = _cold_start_split(processes, t0, config)
+    state0 = _apply_at_init(mesh, config, state0, controls, at_init, t0)
+    d_s = jnp.asarray(np.rint(d_yr * SECONDS_PER_YEAR))
+    t0_s = float(t0) * SECONDS_PER_YEAR
+    leads = bool(processes) and bool(getattr(processes[0], 'refreshes_velocity', False))
+
+    def step(carry, dt_s):
+        state, t_s = carry
+        dt_yr = dt_s / SECONDS_PER_YEAR
+        t_yr = t_s / SECONDS_PER_YEAR
+        record = None
+        for k, process in enumerate(processes):
+            state = process(mesh, config, state, controls, dt_yr, t_yr)
+            if k == 0:
+                state = _after_first_solve(mesh, config, state, controls, after_solve, t0, t_s == t0_s)
+                if leads:
+                    record = _cfl_bound_s(mesh, state, config)
+        if record is None:
+            record = _cfl_bound_s(mesh, state, config)
+        return ((state, t_s + dt_s), (observe(mesh, state), record[0], record[1]))
+    (final_state, _), (observed, cfl_s, cfl_edge) = jax.lax.scan(_checkpointed(step), (state0, jnp.asarray(t0_s)), d_s)
+    dts_yr = d_s / SECONDS_PER_YEAR
+    t_ends_yr = (jnp.asarray(t0_s) + jnp.cumsum(d_s)) / SECONDS_PER_YEAR
+    cfl_yr = cfl_s / SECONDS_PER_YEAR
+    if dt_cfl == 'abort' or cfl_record is not None:
+        every = jnp.ones(d_s.shape, bool)
+        if isinstance(cfl_s, jax.core.Tracer):
+            final_state, observed = _cfl_gate((final_state, observed), (d_s, every, cfl_s), (dts_yr, every, cfl_yr), abort=dt_cfl == 'abort', record=cfl_record, where='prescribed')
+        else:
+            if cfl_record is not None:
+                cfl_record(np.asarray(dts_yr), np.asarray(every), np.asarray(cfl_yr))
+            if dt_cfl == 'abort':
+                _postflight_cfl_abort(d_s, cfl_s, None, 'prescribed')
+    return Trajectory(state=final_state, observed=observed, dts=dts_yr, t_ends=t_ends_yr, cfl_bound=cfl_yr, cfl_edge=cfl_edge)
+
+def _forward_startup(mesh: Mesh, config, state0: ModelState, controls, processes: 'tuple[Process, ...]', *, t0: float, observe: Callable[[Mesh, ModelState], Any]) -> Trajectory:
+    if not processes:
+        raise NotImplementedError("a zero-interval run has no processes to diagnose with — the record-0 diagnostic IS the composed tuple's velocity head applied to state0")
+    at_init, after_solve = _cold_start_split(processes, t0, config)
+    state = _apply_at_init(mesh, config, state0, controls, at_init, t0)
+    state = processes[0](mesh, config, state, controls, 0.0, t0)
+    state = _apply_at_init(mesh, config, state, controls, after_solve, t0)
+    return Trajectory(state=state, observed=jax.tree.map(lambda a: jnp.asarray(a)[None], observe(mesh, state)), t_ends=jnp.asarray([float(t0)]))
+
+def _forward_adaptive(mesh: Mesh, config, state0: ModelState, controls, processes: tuple[Process, ...], *, n_intervals: int, steps_per_interval: int, t0: float, observe: Callable[[Mesh, ModelState], Any], observe_interval: 'Callable[[Mesh, ModelState], Any] | None'=None, monitor: 'Callable[..., None] | None'=None, dt_fixed: Any=None, dt_derivative: str='held', dt_limit: str='none', dt_cfl: str='abort', cfl_record: 'Callable[..., None] | None'=None) -> Trajectory:
+    capacity = int(steps_per_interval)
+    if capacity < 1:
+        raise ValueError(f'steps_per_interval (the step capacity) must be >= 1, got {capacity}')
+    t0_s = float(t0) * SECONDS_PER_YEAR
+    if dt_fixed is None:
+        _preflight_adaptive(mesh, state0, config, capacity, t0_s)
+    else:
+        _preflight_fixed(dt_fixed, config, capacity)
+    at_init, after_solve = _cold_start_split(processes, t0, config)
+    state0 = _apply_at_init(mesh, config, state0, controls, at_init, t0)
+    targets_np = force_targets_s(config, t0_s, n_intervals)
+    targets = jnp.asarray(targets_np)
+    spans = None if _force_grid_s(config) is None else np.diff(np.concatenate([[t0_s], targets_np]))
+    stops = stops_at_violation(dt_fixed, dt_cfl)
+
+    def slot(carry, _):
+        if stops:
+            state, t_s, target_s, stopped = carry
+        else:
+            state, t_s, target_s = carry
+        live = t_s < target_s - 0.5
+        if stops:
+            live = live & jnp.logical_not(stopped)
+            carry = (state, t_s, target_s)
+
+        def advance(c):
+            state, t_s, target_s = c
+            hook = None
+            if after_solve:
+
+                def hook(s, _t=t_s):
+                    return _after_first_solve(mesh, config, s, controls, after_solve, t0, _t == t0_s)
+            dt_s, proposed_s, state, rest, (cfl_s, cfl_edge) = _adaptive_head(mesh, config, state, controls, processes, t_s, after_solve=hook, **{} if dt_fixed is None else {'dt_fixed_s': _held_step_s(dt_fixed, t_s, t0_s)}, **{} if dt_derivative == 'held' else {'dt_derivative': dt_derivative}, **{} if dt_limit == 'none' else {'dt_limit': dt_limit})
+            dt_yr = dt_s / SECONDS_PER_YEAR
+            t_yr = t_s / SECONDS_PER_YEAR
+            for process in rest:
+                state = process(mesh, config, state, controls, dt_yr, t_yr)
+            return ((state, t_s + dt_s, target_s), (dt_s, proposed_s, cfl_s, cfl_edge))
+
+        def hold(c):
+            _st, t_held, _tg = c
+            zero = t_held * 0.0
+            return (c, (zero, zero, zero, jnp.int32(-1)))
+        carry, (dt_s, proposed_s, cfl_s, cfl_edge) = jax.lax.cond(live, advance, hold, carry)
+        out = (observe(mesh, carry[0]), dt_s, proposed_s, live, carry[1], cfl_s, cfl_edge)
+        if stops:
+            carry = (*carry, stopped | live & (dt_s > cfl_s))
+        return (carry, out)
+
+    def interval(carry, target_s):
+        if stops:
+            state, t_s, stopped = carry
+            (state, t_s, _, stopped), per_slot = jax.lax.scan(_checkpointed(slot), (state, t_s, target_s, stopped), None, length=capacity)
+        else:
+            state, t_s = carry
+            (state, t_s, _), per_slot = jax.lax.scan(_checkpointed(slot), (state, t_s, target_s), None, length=capacity)
+        observed, dts_s, proposed_s, live, ends_s, cfl_s, cfl_edge = per_slot
+        record = None if observe_interval is None else observe_interval(mesh, state)
+        if monitor is not None:
+            jax.debug.callback(monitor, ends_s / SECONDS_PER_YEAR, dts_s / SECONDS_PER_YEAR, live, observed, record, cfl_s / SECONDS_PER_YEAR, cfl_edge, ordered=True)
+        carry_out = (state, t_s, stopped) if stops else (state, t_s)
+        per = (observed, dts_s, proposed_s, live, ends_s, record, cfl_s, cfl_edge)
+        return (carry_out, per + (stopped,) if stops else per)
+    carry0 = (state0, jnp.asarray(t0_s)) + ((jnp.asarray(False),) if stops else ())
+    (final_state, _t_end, *_), (observed, dts_s, proposed_s, live, ends_s, records, cfl_s, cfl_edge, *stopped_iv) = jax.lax.scan(interval, carry0, targets)
+    stopped_iv = stopped_iv[0] if stopped_iv else None
+    abort = stops
+    _postflight_adaptive(dts_s, proposed_s, live, config, capacity, cfl_bound_s=cfl_s, fixed=abort, stopped=stopped_iv, spans_s=spans)
+    n_slots = n_intervals * capacity
+    flat = lambda a: a.reshape((n_slots,) + a.shape[2:])
+    observed_f = jax.tree.map(flat, observed)
+    dts_yr = flat(dts_s) / SECONDS_PER_YEAR
+    t_ends_yr = flat(ends_s) / SECONDS_PER_YEAR
+    per_interval = live.sum(axis=1)
+    live_f = flat(live)
+    cfl_yr = flat(cfl_s) / SECONDS_PER_YEAR
+    cfl_edge_f = flat(cfl_edge)
+    if dt_fixed is not None and (abort or cfl_record is not None):
+        if isinstance(cfl_s, jax.core.Tracer):
+            final_state, observed_f, records = _cfl_gate((final_state, observed_f, records), (dts_s, live, cfl_s), (dts_yr, live_f, cfl_yr), abort=abort, record=cfl_record, where='fixed')
+        elif cfl_record is not None:
+            cfl_record(np.asarray(dts_yr), np.asarray(live_f).astype(bool), np.asarray(cfl_yr))
+    return Trajectory(state=final_state, observed=observed_f, dts=dts_yr, t_ends=t_ends_yr, steps_per_interval=per_interval, live=live_f, interval_observed=records, cfl_bound=cfl_yr, cfl_edge=cfl_edge_f, stopped=stopped_iv)
+
+@dataclass(frozen=True)
+class Model:
+    mesh: Mesh
+    config: Any
+    n_intervals: int
+    processes: 'tuple[Process, ...]'
+    state0: ModelState
+    solver: Any = None
+    params: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_case(cls, path: str, *, backend: 'str | None'='fo', node_kind: str=DEFAULT_NODE_KIND, derivative_pc: 'str | None'=None, adjoint_rtol: 'float | None'=None, derivative_elem_block: 'int | None'=None, linearization_retention: 'str | None'=None, linearization_held: 'str | None'=None, linearization_scope: 'str | None'=None, capacity: 'str | None'=None, fct_fluxes: str='fused') -> 'Model':
+        from jaxmali.conservation.energy import thermal_fields_from_grid
+        from jaxmali.conservation.mass import dirichlet_cells_from_grid
+        from jaxmali.core.config import FO_MODES, case_config_from_template, fo_modes_from_template, refuse_undeclared_departures
+        from jaxmali.forcing.streams import case_forcing
+        from jaxmali.mesh.io import initial_thickness_from_grid, load_mpas_mesh
+        from jaxmali.parameterizations.extent import bed_topography_from_grid, initial_ice_extent_from_grid, load_mask_adjacency
+        from jaxmali.parameterizations.front import calving_mask_from_grid, crevasse_grid_from_grid, front_geometry_from_grid
+        from jaxmali.solver.factory import solver_from_case
+        path = path.rstrip('/')
+        cfg = case_config_from_template(path)
+        from jaxmali.conservation.transport import FCT_FLUXES
+        if fct_fluxes not in FCT_FLUXES:
+            raise ValueError(f'fct_fluxes must be one of {FCT_FLUXES}, got {fct_fluxes!r}')
+        if fct_fluxes != 'fused' and 'fct' not in (cfg.thickness_advection, cfg.tracer_advection):
+            raise ValueError(f"fct_fluxes={fct_fluxes!r} is FCT's, and {path} advects by {cfg.thickness_advection!r} / {cfg.tracer_advection!r}")
+        modes = fo_modes_from_template(path)
+        if set(modes) != set(FO_MODES):
+            raise NotImplementedError(f'{path}/namelist.jaxmali does not resolve every declared mode (missing {sorted(set(FO_MODES) - set(modes))}) — an arm that inherits a default is not a stated configuration')
+        refuse_undeclared_departures(path, census_dir=os.environ.get('JAXMALI_ARTIFACTS_DIR', '/tmp/jaxmali-exchange/artifacts'))
+        if cfg.run_years is None and _force_grid_s(cfg) is None:
+            raise NotImplementedError(f'{path}/namelist.landice states no usable run length — set config_start_time and config_stop_time, at whole-year granularity. `None` means the case states neither instant or states them mid-year; there is no default, because a run length supplied anywhere but the case can disagree with the case')
+        if not cfg.adaptive_timestep:
+            raise NotImplementedError(f"{path} sets config_adaptive_timestep = .false.; the production pathway runs MALI's adaptive schedule. A fixed-dt case is a declared variant and reaches the model through forward(dt=, n_steps=)")
+        grid = _force_grid_s(cfg)
+        if grid is not None:
+            n_intervals = int(np.searchsorted(grid, float(cfg.run_end_s), side='right'))
+            if cfg.run_end_s != 0 and float(cfg.run_end_s) not in grid:
+                raise NotImplementedError(f'the case stops {cfg.run_end_s} s after its start, between two instants of its calendar force grid: a partial interval would drop a record silently')
+        interval = None if grid is not None else float(cfg.adaptive_force_interval)
+        if interval is not None:
+            n_intervals = int(round(cfg.run_years / interval))
+        if interval is not None and abs(n_intervals * interval - cfg.run_years) > 1e-09:
+            raise NotImplementedError(f'the case runs {cfg.run_years} yr in {interval} yr forcing intervals, which is not a whole number of intervals. The record instants ARE the interval boundaries (config_adaptive_timestep_force_interval), so a partial interval would drop a record silently')
+        grid_path = cfg.grid_path
+        mesh = load_mpas_mesh(grid_path)
+        h0 = initial_thickness_from_grid(grid_path)
+        _init_ext = initial_ice_extent_from_grid(grid_path)
+        restore_extent = h0 if _init_ext is None else np.where(_init_ext, 1.0, 0.0)
+        bed = bed_topography_from_grid(grid_path)
+        _tf = thermal_fields_from_grid(grid_path, do_restart=cfg.do_restart)
+        layer_fracs = _tf['layer_fractions']
+        air_t, geo, t_init = (_tf['surface_air_temperature'], _tf['basal_heat_flux'], _tf['temperature'])
+        forcing = case_forcing(cfg)
+        smb_fn = forcing.smb
+        if forcing.sat is not None:
+            air_t = forcing.sat
+        if forcing.lapse is not None:
+            from jaxmali.parameterizations.surface import lapsed_forcing
+            smb_fn, air_t = lapsed_forcing(forcing.lapse, sat=air_t, bed_topography=bed, config=cfg)
+        if cfg.smb_step_rule == 'window_mean':
+            from jaxmali.forcing.streams import step_mean_field
+            smb_fn = step_mean_field(smb_fn)
+        ismip6 = forcing.ismip6
+        bmb_data = dict(tf_3d=ismip6['tf_3d'], z_ocean=np.asarray(ismip6['z_ocean']), basin=np.asarray(ismip6['basin']).astype(np.int32), delta_t=np.asarray(ismip6['delta_t']), gamma0=float(np.asarray(ismip6['gamma0']).ravel()[0]), offset=0.0, n_basins=int(np.asarray(ismip6['basin']).max()) + 1)
+        bmb_file = forcing.melt
+        thermal = None
+        thermal_state: dict = {}
+        if cfg.thermal_solver != 'none':
+            from jaxmali.parameterizations.extent import floating_cells
+            bed_j = jnp.asarray(bed)
+            thermal = dict(layer_fractions=layer_fracs, layer_velocity_fn=lambda m, s, c, t: s.u_layer, heat_dissipation_fn=lambda m, s, c: s.heat_dissipation, basal_friction_flux_fn=lambda m, s, c: s.basal_friction_flux, floating_mask_fn=lambda m, s, c: floating_cells(s.H, bed_j, rho_ice=cfg.rho_ice, rho_ocean=cfg.rho_ocean, sea_level=cfg.sea_level), surface_air_temperature=air_t, basal_heat_flux=geo)
+            if cfg.thickness_advection == 'fct' or cfg.tracer_advection == 'fct':
+                from jaxmali.conservation.transport import fct_geometry_from_grid, fct_scheme_from_config
+                from jaxmali.parameterizations.front import _dynamic_bit
+                _adj = load_mask_adjacency(grid_path)
+                thermal['fct'] = fct_scheme_from_config(cfg, fct_geometry_from_grid(grid_path), lambda s, _adj=_adj, _bed=bed_j: _dynamic_bit(s.H, _bed, cfg, _adj), fluxes=fct_fluxes)
+                thermal['layer_fractions'] = jnp.asarray(layer_fracs)
+            n_layers = int(t_init.shape[0])
+            _bw = _tf.get('basal_water')
+            _bt = _tf.get('basal_T')
+            thermal_state = dict(T=jnp.asarray(t_init), u_layer=jnp.zeros((n_layers, mesh.n_edges)), heat_dissipation=jnp.zeros((n_layers, mesh.n_cells)), basal_friction_flux=jnp.zeros(mesh.n_cells), basal_T=jnp.full(mesh.n_cells, 273.15) if _bt is None else jnp.asarray(_bt), basal_water=jnp.zeros(mesh.n_cells) if _bw is None else jnp.asarray(_bw), thermal_bmb=jnp.zeros(mesh.n_cells) if cfg.thermal_calculate_bmb else None, thermal_bmb_undrained=jnp.zeros(mesh.n_cells) if cfg.thermal_calculate_bmb else None)
+        _implements = {'fo': 'FO', 'service': 'FO', 'sia': 'sia'}
+        _want = _implements.get(backend or '')
+        if _want is not None and cfg.velocity_solver and (cfg.velocity_solver != _want):
+            raise NotImplementedError(f'{path}/namelist.landice says config_velocity_solver = {cfg.velocity_solver!r} and backend={backend!r} implements {_want!r}. The case names the momentum balance; the backend selects among implementations of it. Run it with a backend that implements {cfg.velocity_solver!r}')
+        vel, solver, seed, params = solver_from_case(backend, template_dir=path, grid_path=cfg.grid_path, thermal=cfg.thermal_solver != 'none', rho_ice=cfg.rho_ice, config=cfg, node_kind=node_kind, derivative_pc=derivative_pc, adjoint_rtol=adjoint_rtol, derivative_elem_block=derivative_elem_block, linearization_retention=linearization_retention, linearization_held=linearization_held, linearization_scope=linearization_scope, capacity=capacity)
+        calving_mask = calving_mask_from_grid(grid_path) if cfg.apply_calving_mask else None
+        held_cells = dirichlet_cells_from_grid(grid_path) if cfg.dirichlet_thickness_rule == 'held' else None
+        processes = compose_from_config(mesh, cfg, solver=vel, bed_topography=bed, mask_adjacency=load_mask_adjacency(grid_path), smb_fn=smb_fn, bmb_data=bmb_data, bmb_file=bmb_file, calving_mask=calving_mask, initial_thickness=restore_extent, thermal=thermal, forcing_streams=forcing.streams, held_cells=held_cells, front_geometry=front_geometry_from_grid(grid_path) if cfg.front_mass_bal_grounded != 'none' or cfg.calving == 'crevasse_depth' else None, runoff=forcing.runoff, tf_2d=forcing.tf_2d, crevasse_grid=crevasse_grid_from_grid(grid_path, do_restart=cfg.do_restart) if cfg.calving == 'crevasse_depth' else None)
+        clock = {'forcing_clock': jnp.zeros(len(forcing.streams))} if forcing.streams else {}
+        for proc in processes:
+            cfl0 = getattr(proc, 'initial_face_melt_cfl_s', None)
+            if cfl0 is not None:
+                clock['face_melt_cfl_s'] = jnp.asarray(cfl0, jnp.float64)
+                clock['melt_draft_thickness'] = jnp.asarray(h0)
+        return cls(mesh=mesh, config=cfg, n_intervals=n_intervals, processes=processes, state0=ModelState(H=jnp.asarray(h0), u_edge=jnp.zeros(mesh.n_edges), solver_seed=seed, **thermal_state, **clock), solver=solver, params=params)
+
+    def adaptive_step_s(self, state: ModelState) -> jax.Array:
+        return _adaptive_dt_unaligned(self.mesh, state, self.config)
+
+    def run(self, controls: Any=None, *, observe: 'Callable[[Mesh, ModelState], Any] | None'=None, observe_interval: 'Callable[[Mesh, ModelState], Any] | None'=None, monitor: 'Callable[..., None] | None'=None, interval: 'Callable[[Trajectory], None] | None'=None, step_capacity: int=DEFAULT_STEP_CAPACITY, dts: Any=None, state0: 'ModelState | None'=None, t0: float=0.0, n_intervals: 'int | None'=None, dt_fixed: Any=None, dt_derivative: str='held', dt_limit: str='none', dt_cfl: 'str | None'=None, cfl_record: 'Callable[..., None] | None'=None) -> Trajectory:
+        state0 = self.state0 if state0 is None else state0
+        if self.state0.forcing_clock is not None:
+            state0 = state0.with_(forcing_clock=jnp.full_like(self.state0.forcing_clock, float(np.rint(float(t0) * SECONDS_PER_YEAR))))
+        adaptive_kw = {**({} if dt_derivative == 'held' else {'dt_derivative': dt_derivative}), **({} if dt_limit == 'none' else {'dt_limit': dt_limit})}
+        cfl_kw = {**({} if dt_cfl is None else {'dt_cfl': dt_cfl}), **({} if cfl_record is None else {'cfl_record': cfl_record})}
+        if dt_fixed is not None:
+            if dts is not None:
+                raise ValueError('dt_fixed runs the adaptive scan, not dts=')
+            return forward(self.mesh, self.config, state0, controls, self.processes, observe=observe, t0=t0, n_intervals=self.n_intervals if n_intervals is None else n_intervals, steps_per_interval=step_capacity, observe_interval=observe_interval, monitor=monitor, dt_fixed=dt_fixed, **adaptive_kw, **cfl_kw)
+        if dts is None:
+            return forward(self.mesh, self.config, state0, controls, self.processes, observe=observe, t0=t0, n_intervals=self.n_intervals if n_intervals is None else n_intervals, steps_per_interval=step_capacity, observe_interval=observe_interval, monitor=monitor, **adaptive_kw, **cfl_kw)
+        if adaptive_kw:
+            raise ValueError("dt_derivative / dt_limit are the adaptive scan's, not dts='s")
+        state = state0
+        t_sec = round(t0 * SECONDS_PER_YEAR)
+        traj: 'Trajectory | None' = None
+        for sched in dts:
+            traj = forward(self.mesh, self.config, state, controls, self.processes, observe=observe, t0=t_sec / SECONDS_PER_YEAR, dts=sched, **cfl_kw)
+            state = traj.state
+            ends = np.asarray(traj.t_ends)
+            if interval is not None:
+                interval(traj)
+            t_sec = round(float(ends[-1]) * SECONDS_PER_YEAR)
+            if monitor is not None:
+                monitor(ends, np.asarray(traj.dts), np.ones(len(np.asarray(traj.dts)), bool), traj.observed, None if observe_interval is None else observe_interval(self.mesh, state), np.asarray(traj.cfl_bound), np.asarray(traj.cfl_edge))
+        if traj is None:
+            raise NotImplementedError('dts= was given as an empty schedule — a prescribed run with no forcing intervals produces no trajectory')
+        return traj

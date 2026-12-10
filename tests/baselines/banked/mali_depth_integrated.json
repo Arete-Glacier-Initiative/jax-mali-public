@@ -1,0 +1,141 @@
+{
+ "because": "Albany's own results at fab1754df3, made by the pinned reference for this bank (item 51, entry 15): the harness's assembly-truth pass on the reference's 3 km Humboldt template with the depth-integrated model on (its problem-level Cubature Degree dropped, which Albany refuses beside the model's pair), whose case and Newton iterates 0 and 16 it keeps with MALI's startup velocity",
+ "chained_from": null,
+ "leaves": {
+  "arrays": {
+   "grid.bedTopography": "<f8:(2097,):9b2851bff6bf9a96559a3a37faee05ac",
+   "grid.cellsOnCell": "<i4:(2097, 8):7ff02bed0397992f4b359835740cf3d8",
+   "grid.cellsOnEdge": "<i4:(6513, 2):7a2c3f9985bb1529084c5ce18b82eacf",
+   "grid.cellsOnVertex": "<i4:(4417, 3):df4d6f42e6dcbc0541bf0f6fede43064",
+   "grid.dirichletVelocityMask": "<i4:(2097, 11):bc74944a3a830201b7f85b3bbb0f7dcd",
+   "grid.layerThicknessFractions": "<f8:(10,):9f1d71c21848b529f61bd2b06f4f0481",
+   "grid.muFriction": "<f8:(2097,):a649c8f935c89d140667399963c1cb3f",
+   "grid.nEdgesOnCell": "<i4:(2097,):7743f9521b40d206072ff11be88e4dd0",
+   "grid.temperature": "<f8:(2097, 10):5d99a196d313327e0ad14fe4174424ef",
+   "grid.thickness": "<f8:(2097,):81b99933b352766da7d51658cb801fcd",
+   "grid.uReconstructX": "<f8:(2097, 11):9bdfc75db2b69895b7dff78d6a275d50",
+   "grid.uReconstructY": "<f8:(2097, 11):62fe8f1cdbc10aaa0332dba9ed866f85",
+   "grid.verticesOnCell": "<i4:(2097, 8):5320b6cea7d7e3e61df6e7c20970edd7",
+   "grid.verticesOnEdge": "<i4:(6513, 2):93d687a2f003ac7f94f44b3f76e9472a",
+   "grid.xCell": "<f8:(2097,):4af1bf04e7b772e3a4fd79e27182de7d",
+   "grid.xVertex": "<f8:(4417,):1b80275b365bc01bc808a2b5e3d1c806",
+   "grid.yCell": "<f8:(2097,):4491148544c190023387ed88e2df2d40",
+   "grid.yVertex": "<f8:(4417,):aee73a6c5865043ebd452d8fa14bf336",
+   "humboldt.deck": "|u1:(9532,):fa613876bc5d9ebef0036b1786dd31cd",
+   "humboldt.namelist": "|u1:(9436,):537bf3bc7ccc47a96bfc799fad492b2b",
+   "humboldt.output.uReconstructX": "<f8:(2097, 11):a701227073eed180537da1ba4ae06cb7",
+   "humboldt.output.uReconstructY": "<f8:(2097, 11):d92f9834e504188b1578ec4734759b04",
+   "humboldt.rhs.000": "<f8:(5700,):c15e07b9ab21cad3197bd8c33e810232",
+   "humboldt.rhs.016": "<f8:(5700,):a7fc8e6e0ba7a42e2b48d0dff4fcfc65",
+   "humboldt.rhs_map": "<i8:(11400,):d644ab4ccb1391a980bbaedd7af54db1",
+   "humboldt.sol.000": "<f8:(5700,):81470bf9f9cd05a1b38e283c04c566f3",
+   "humboldt.sol.016": "<f8:(5700,):4f09920b7f181c1d0dce12cf81c509e3"
+  },
+  "grid_dims": {
+   "bedTopography": [
+    "Time",
+    "nCells"
+   ],
+   "cellsOnCell": [
+    "nCells",
+    "maxEdges"
+   ],
+   "cellsOnEdge": [
+    "nEdges",
+    "TWO"
+   ],
+   "cellsOnVertex": [
+    "nVertices",
+    "vertexDegree"
+   ],
+   "dirichletVelocityMask": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "layerThicknessFractions": [
+    "nVertLevels"
+   ],
+   "muFriction": [
+    "Time",
+    "nCells"
+   ],
+   "nEdgesOnCell": [
+    "nCells"
+   ],
+   "temperature": [
+    "Time",
+    "nCells",
+    "nVertLevels"
+   ],
+   "thickness": [
+    "Time",
+    "nCells"
+   ],
+   "uReconstructX": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "uReconstructY": [
+    "Time",
+    "nCells",
+    "nVertInterfaces"
+   ],
+   "verticesOnCell": [
+    "nCells",
+    "maxEdges"
+   ],
+   "verticesOnEdge": [
+    "nEdges",
+    "TWO"
+   ],
+   "xCell": [
+    "nCells"
+   ],
+   "xVertex": [
+    "nVertices"
+   ],
+   "yCell": [
+    "nCells"
+   ],
+   "yVertex": [
+    "nVertices"
+   ]
+  },
+  "passes": {
+   "humboldt": {
+    "directory": "at/at_depthint_humboldt",
+    "files_sha256": {
+     "albany_input.yaml": "fa613876bc5d9ebef0036b1786dd31cdfca34c9379d3f64d267da411015b0ac6",
+     "landice_grid.nc": "aae35648ec9961f3344cf0c8c8f9b9755108a1fa162a7b604c26510e04522b91",
+     "namelist.landice": "537bf3bc7ccc47a96bfc799fad492b2b4f8f3ad860e22506e64d76a89079f8c8",
+     "output.nc": "70bd5d0a1a62c139279969bf2b496b5e6fb3017792d564ba8c095706ac0c2ee1",
+     "rhs-000.mm": "7e1d7485e2b6ba4386e9747f74d9bd328bc662fa3e66fb5ec2eec12d88627362",
+     "rhs-016.mm": "6a824bf8dd3d4a4cab9e78e59c8e7cbcbc2b82194a0b05b3e30b02c979b8c237",
+     "rhs_map-000.mm": "d12e2db126f0530b1182e8bddbdaab742c73c649e38bdcf32d69340152dec8fe",
+     "sol-000.mm": "c5753ba913aa8234c252fa34b27329cd5b9763c4b1a269f05982935e995bea92",
+     "sol-016.mm": "08b8e1ab3635ca5c637fc124c6c95374871d75c6bc2883740b47991a9a2a7c31"
+    },
+    "git_version": "v2.0.0-beta.3-40502-gfab1754df3",
+    "harness": {
+     "author_assembly_truth.py": "12a89e0e3a712539",
+     "author_fct_fixture.py": "d42c55d23a942e53",
+     "cases: 10 files; fct grid": "5c0ff60a909cda05",
+     "run_staged.sh": "8e49bb3b046a1da4",
+     "settings.sh": "c038c8a357d55c2d"
+    },
+    "options": {
+     "config_ice_density": "910.0",
+     "config_use_glp": ".true.",
+     "config_velocity_solver": "'FO'"
+    }
+   }
+  },
+  "provenance": {
+   "container_image_digest": "sha256:4169d20cd39f08d0c85765f3b2eec92c3fbe4a0b6af2e39371df43cc617611a2",
+   "mpas_li_git_commit": "fab1754df3178bc8a1439b3ba65e0a268060152e"
+  }
+ },
+ "tree_state": ""
+}

@@ -1,0 +1,6 @@
+# The 8 km MISMIP+ state run for 10 years at a fixed 1-year step (an adaptive step on this
+# slowly changing state takes about 5-year steps), its output written every year (11
+# records with the initial state). It is the spin_up case and mesh of the grounding-line
+# state, so its masks, its calvingMask (20 cells) and its surface mass balance carry over.
+# bundle_name	compass_test_path	namelist patches (space-separated KEY=VALUE, optional)
+mismipplus_8000m_transient10y_gl	landice/mismipplus/spin_up	config_run_duration='0010-00-00_00:00:00' config_adaptive_timestep=.false. config_dt='0001-00-00_00:00:00' output_interval=0001-00-00_00:00:00
